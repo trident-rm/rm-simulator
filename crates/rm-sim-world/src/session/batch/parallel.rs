@@ -53,22 +53,14 @@ impl MatchBatch {
             .collect();
         let mut outcomes = workers.run(&mut jobs, |(request, item, session, commands)| {
             let before = session.stamp();
-            let mut accepted_commands = 0;
-            let result = commands
-                .drain(..)
-                .try_for_each(|command| {
-                    session.command(command)?;
-                    accepted_commands += 1;
-                    Ok(())
-                })
-                .and_then(|()| session.step(item.steps).map(|_| ()));
+            let (accepted_commands, result) = super::step_slot(session, commands, item.steps);
             ParallelOutcome {
                 request: *request,
                 session: item.session,
                 before,
                 after: session.stamp(),
                 accepted_commands,
-                result,
+                result: result.map(|_| ()),
             }
         });
         outcomes.sort_unstable_by_key(|outcome| outcome.request);

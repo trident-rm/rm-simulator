@@ -174,45 +174,50 @@ impl Observer {
             writer: None,
             health: Arc::default(),
         };
-        if let Some(directory) = directory {
-            let result = (|| -> io::Result<_> {
-                std::fs::create_dir_all(directory)?;
-                // Never truncate an earlier recording, including after PID reuse.
-                let (path, file) = loop {
-                    let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-                    let path = directory.join(format!("{}-{label}-{id}.jsonl", std::process::id()));
-                    match OpenOptions::new().write(true).create_new(true).open(&path) {
-                        Ok(file) => break (path, file),
-                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                        Err(e) => return Err(e),
-                    }
-                };
-                let (sender, receiver) = mpsc::sync_channel(CAPACITY);
-                let health = observer.health.clone();
-                let writer = std::thread::Builder::new()
-                    .name("rm-network-trace".into())
-                    .spawn(move || {
-                        if let Err(error) = write_trace(file, receiver, &health, label, limit) {
-                            *health.error.lock().unwrap_or_else(|p| p.into_inner()) =
-                                Some(error.to_string());
-                        }
-                    })?;
-                Ok((path, sender, writer))
-            })();
-            match result {
-                Ok((path, sender, writer)) => {
-                    observer.report.get_mut().unwrap().path = Some(path);
-                    observer.sender = Some(sender);
-                    observer.writer = Some(writer);
-                }
-                Err(error) => {
-                    eprintln!("network trace disabled: {error}");
-                    *observer.health.error.lock().unwrap() = Some(error.to_string());
-                }
-            }
+        if let Some(directory) = directory
+            && let Err(error) = observer.start_writer(label, directory, limit)
+        {
+            eprintln!("network trace disabled: {error}");
+            *observer.health.error.lock().unwrap() = Some(error.to_string());
         }
         observer
     }
+
+    fn start_writer(
+        &mut self,
+        label: &'static str,
+        directory: &Path,
+        limit: u64,
+    ) -> io::Result<()> {
+        std::fs::create_dir_all(directory)?;
+        // Never truncate an earlier recording, including after PID reuse.
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let (path, file) = loop {
+            let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!("{}-{label}-{id}.jsonl", std::process::id()));
+            match options.open(&path) {
+                Ok(file) => break (path, file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        let (sender, receiver) = mpsc::sync_channel(CAPACITY);
+        let health = Arc::clone(&self.health);
+        let writer = std::thread::Builder::new()
+            .name("rm-network-trace".into())
+            .spawn(move || {
+                if let Err(error) = write_trace(file, receiver, &health, label, limit) {
+                    *health.error.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some(error.to_string());
+                }
+            })?;
+        self.report.get_mut().unwrap().path = Some(path);
+        self.sender = Some(sender);
+        self.writer = Some(writer);
+        Ok(())
+    }
+
     pub(crate) fn record(&self, event: Event) {
         {
             let Ok(mut report) = self.report.try_lock() else {

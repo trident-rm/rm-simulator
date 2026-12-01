@@ -103,32 +103,20 @@ impl MatchBatch {
         for (request, item) in requests.iter().enumerate() {
             let session = &mut self.sessions[item.session];
             let before = session.stamp();
-            let command_count = self.commands[item.session].len();
-            for (accepted_commands, command) in self.commands[item.session].drain(..).enumerate() {
-                if let Err(source) = session.command(command) {
-                    return Err(BatchError::Runtime(BatchFailure {
-                        request,
-                        session: item.session,
-                        completed_requests: output.len(),
-                        accepted_commands,
-                        before,
-                        after: session.stamp(),
-                        source,
-                    }));
-                }
-            }
-            if let Err(source) = session.step(item.steps) {
-                return Err(BatchError::Runtime(BatchFailure {
+            let (accepted_commands, result) =
+                step_slot(session, &mut self.commands[item.session], item.steps);
+            let stamp = result.map_err(|source| {
+                BatchError::Runtime(BatchFailure {
                     request,
                     session: item.session,
                     completed_requests: output.len(),
-                    accepted_commands: command_count,
+                    accepted_commands,
                     before,
                     after: session.stamp(),
                     source,
-                }));
-            }
-            output.push(session.stamp());
+                })
+            })?;
+            output.push(stamp);
         }
         Ok(())
     }
@@ -254,6 +242,22 @@ impl MatchBatch {
         }
         Ok(())
     }
+}
+
+// Draining consumes the entire queue even if a command fails. Both execution
+// modes report how many commands took effect before advancing this slot.
+fn step_slot(
+    session: &mut MatchSession,
+    commands: &mut Vec<RobotCommand>,
+    steps: u64,
+) -> (usize, Result<Stamp, FieldError>) {
+    let command_count = commands.len();
+    for (accepted, command) in commands.drain(..).enumerate() {
+        if let Err(error) = session.command(command) {
+            return (accepted, Err(error));
+        }
+    }
+    (command_count, session.step(steps))
 }
 
 #[cfg(test)]

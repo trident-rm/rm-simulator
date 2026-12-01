@@ -125,17 +125,8 @@ impl ImuEffects {
             Err("IMU noise, bias and range must be finite; densities nonnegative")
         }
     }
-    fn uniform(&self, index: u64, stream: u64) -> f64 {
-        // SplitMix64 finalizer over disjoint counter streams, as in rolling LiDAR.
-        let mut x = index.wrapping_mul(0x9e3779b97f4a7c15) ^ self.seed ^ stream;
-        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-        x ^= x >> 31;
-        ((x >> 12) as f64 + 0.5) / (1u64 << 52) as f64
-    }
     fn normal(&self, index: u64, stream: u64) -> f64 {
-        (-2. * self.uniform(index, stream).ln()).sqrt()
-            * (std::f64::consts::TAU * self.uniform(index, stream ^ 0x5bd1e995)).cos()
+        super::normal_sample(self.seed, index, stream, stream ^ 0x5bd1e995)
     }
 }
 

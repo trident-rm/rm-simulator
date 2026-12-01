@@ -21,6 +21,22 @@ pub mod synchronized;
 /// Maximum rays per frame, a bounded allocation policy, not a rulebook constant.
 pub const MAX_LIDAR_RAYS: usize = 262_144;
 
+// SplitMix64 over the sample index and stream, so sensor noise is independent of batching.
+fn uniform_sample(seed: u64, index: u64, stream: u64) -> f64 {
+    let mut x = index.wrapping_mul(0x9e3779b97f4a7c15) ^ seed ^ stream;
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^= x >> 31;
+    // A 52-bit midpoint lies strictly inside (0, 1), including after rounding.
+    ((x >> 12) as f64 + 0.5) / (1u64 << 52) as f64
+}
+
+fn normal_sample(seed: u64, index: u64, radial_stream: u64, angle_stream: u64) -> f64 {
+    let radius = (-2. * uniform_sample(seed, index, radial_stream).ln()).sqrt();
+    let angle = std::f64::consts::TAU * uniform_sample(seed, index, angle_stream);
+    radius * angle.cos()
+}
+
 /// Scan directions in sensor FLU coordinates, elevation-major then azimuth-major.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LidarConfig {

@@ -487,26 +487,27 @@ fn loaded(
                                 rest: *transform,
                             });
                         }
-                        if name.as_str() == format!("{}/hub", face.node) {
-                            for primitive in children.iter_descendants(child) {
-                                let Ok(handle) = mesh_handles.get(primitive) else {
-                                    continue;
-                                };
-                                let Some(mesh) = meshes.get(handle.id()) else {
-                                    continue;
-                                };
-                                if is_rune_center_cap(mesh)
-                                    && let Ok((_, rest)) = names.get(primitive)
-                                {
-                                    commands.entity(primitive).insert(CapRest {
-                                        rune: face.rune,
-                                        spin: face.spin,
-                                        rest: *rest,
-                                    });
-                                }
-                                if is_rune_center_emblem(mesh) {
-                                    emblems.push((primitive, face.clone(), emblem.clone()));
-                                }
+                        if name.as_str().strip_suffix("/hub") != Some(face.node.as_str()) {
+                            continue;
+                        }
+                        for primitive in children.iter_descendants(child) {
+                            let Ok(handle) = mesh_handles.get(primitive) else {
+                                continue;
+                            };
+                            let Some(mesh) = meshes.get(handle.id()) else {
+                                continue;
+                            };
+                            if is_rune_center_cap(mesh)
+                                && let Ok((_, rest)) = names.get(primitive)
+                            {
+                                commands.entity(primitive).insert(CapRest {
+                                    rune: face.rune,
+                                    spin: face.spin,
+                                    rest: *rest,
+                                });
+                            }
+                            if is_rune_center_emblem(mesh) {
+                                emblems.push((primitive, face.clone(), emblem.clone()));
                             }
                         }
                     }
@@ -523,21 +524,20 @@ fn loaded(
                     }
                 }
             }
-        }
-        // Fixed semantic logos retain hub-local geometry, but are no longer
-        // descendants of the spinning face. Recolour only the emblem primitive.
-        if let Ok((name, _)) = names.get(child) {
+            // Fixed semantic logos retain hub-local geometry, but are no longer
+            // descendants of the spinning face. Recolour only the emblem primitive.
             for (face, emblem) in faces.iter().zip(&emblems_by_face) {
-                if name.as_str() == format!("rune/fixed/face_{}/logo", face.rune) {
-                    for primitive in children.iter_descendants(child) {
-                        if mesh_handles
-                            .get(primitive)
-                            .ok()
-                            .and_then(|h| meshes.get(h.id()))
-                            .is_some_and(is_rune_center_emblem)
-                        {
-                            emblems.push((primitive, face.clone(), emblem.clone()));
-                        }
+                if name.as_str() != format!("rune/fixed/face_{}/logo", face.rune) {
+                    continue;
+                }
+                for primitive in children.iter_descendants(child) {
+                    if mesh_handles
+                        .get(primitive)
+                        .ok()
+                        .and_then(|h| meshes.get(h.id()))
+                        .is_some_and(is_rune_center_emblem)
+                    {
+                        emblems.push((primitive, face.clone(), emblem.clone()));
                     }
                 }
             }

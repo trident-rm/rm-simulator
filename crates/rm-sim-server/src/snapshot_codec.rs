@@ -350,23 +350,20 @@ impl<'de> Deserialize<'de> for UnitGeometryWire {
                 {
                     return Err(E::custom("invalid Unit hull columns"));
                 }
-                let mut offset = 0;
-                let mut hulls = Vec::new();
+                let [x, y, z] = data.columns;
+                let mut vertices = x.into_iter().zip(y).zip(z);
+                let mut hulls = Vec::with_capacity(data.lengths.len());
                 for length in data.lengths {
-                    let mut previous = [0i64; 3];
-                    let mut hull = Vec::new();
-                    for j in offset..offset + usize::from(length) {
-                        let mut p = [0.; 3];
-                        for i in 0..3 {
-                            previous[i] += i64::from(data.columns[i][j]);
-                            if i32::try_from(previous[i]).is_err() {
-                                return Err(E::custom("Unit vertex overflow"));
-                            }
-                            p[i] = previous[i] as f64 / 1e6;
+                    let mut previous = [0i32; 3];
+                    let mut hull = Vec::with_capacity(usize::from(length));
+                    for ((dx, dy), dz) in vertices.by_ref().take(usize::from(length)) {
+                        for (coordinate, delta) in previous.iter_mut().zip([dx, dy, dz]) {
+                            *coordinate = coordinate
+                                .checked_add(delta)
+                                .ok_or_else(|| E::custom("Unit vertex overflow"))?;
                         }
-                        hull.push(p);
+                        hull.push(previous.map(|coordinate| f64::from(coordinate) / 1e6));
                     }
-                    offset += usize::from(length);
                     hulls.push(hull);
                 }
                 Ok(UnitGeometryWire(hulls))
@@ -1504,13 +1501,19 @@ mod tests {
 
     #[test]
     fn canonical_unit_geometry_roundtrips_and_does_not_change_with_motion() {
+        use rm_sim_physics::manipulator_collision::CollisionPart;
         use rm_sim_world::{
             Pose,
             energy_unit::{Attachment, EnergyUnit},
             projectile::{PayloadShape, PayloadSnapshot},
         };
         let shape = PayloadShape::from_parts(
-            &[rm_sim_physics::manipulator_collision::CollisionPart::Box { half_m: [0.03; 3] }],
+            &[
+                CollisionPart::Box { half_m: [0.03; 3] },
+                CollisionPart::Box {
+                    half_m: [0.01, 0.02, 0.04],
+                },
+            ],
             0.25,
         )
         .unwrap();

@@ -27,6 +27,7 @@
 
 use crate::host::Outbound;
 use crate::net::QueuedCommand;
+use crate::network_stats::EncodingStats;
 use crate::protocol::{Command, ServerMessage};
 use crate::simulation::{SimulationState, TickSchedule};
 use crate::udp_codec::{ClientCodec, PeerCodec};
@@ -138,20 +139,14 @@ pub(crate) struct Totals {
     pub(crate) down_bytes: u64,
     /// Downstream bytes in RM11 owner anchors, as delivered.
     pub(crate) down_owner_bytes: u64,
-    /// Owner anchor bytes produced before pacing replaced or dropped them.
-    pub(crate) produced_owner_bytes: u64,
+    /// Cumulative counts and byte costs reported by the host encoder before pacing.
+    pub(crate) encoding: EncodingStats,
     /// Downstream bytes in unreliable world frames.
     pub(crate) down_world_bytes: u64,
     /// Downstream bytes on the reliable control lane.
     pub(crate) down_control_bytes: u64,
     /// Downstream world fragments, which is where a lost fragment hurts.
     pub(crate) down_world_fragments: u64,
-    /// Owner anchors produced, from the host encoder counters.
-    pub(crate) produced_owner_updates: u64,
-    /// World updates produced, from the host encoder counters.
-    pub(crate) produced_world_updates: u64,
-    /// World updates skipped for a congested carrier, from the host counters.
-    pub(crate) skipped_world_updates: u64,
     /// Complete player checkpoints the client reassembled.
     pub(crate) down_complete_snapshots: u64,
     /// Frames the client abandoned because a fragment never arrived.
@@ -192,17 +187,6 @@ pub(crate) struct Totals {
     pub(crate) fire_commands: u64,
     /// Shots the simulation actually launched, from the newest checkpoint.
     pub(crate) shots_fired: u64,
-    /// Raw checkpoint bytes before delta encoding, from the host counters.
-    pub(crate) raw_world_bytes: u64,
-    /// Framed world bytes including fragment headers, before pacing.
-    pub(crate) framed_world_bytes: u64,
-    /// Compressed independent bytes considered by the baseline codec.
-    pub(crate) independent_bytes: u64,
-    /// Compressed full/delta bytes the baseline codec selected.
-    pub(crate) selected_bytes: u64,
-    /// Packed checkpoint frames the wire sent uncompressed because
-    /// dictionary compression would have grown them.
-    pub(crate) raw_fallback_frames: u64,
     /// Whole-loop CPU in the probe, which includes stepping and encoding.
     pub(crate) loop_us: u128,
     /// CPU inside host frame production only.
@@ -393,14 +377,12 @@ pub(crate) fn run_observed(
         // owner-only flag; both use an uncongested carrier.
         let owner_due = tick.is_multiple_of(OWNER_BROADCAST_MS / STEP_MS);
         let world_due = tick.is_multiple_of(WORLD_BROADCAST_MS / STEP_MS);
-        let pending = match cadence {
-            Cadence::Remote => world_due.then_some(0),
-            Cadence::Owner if world_due => Some(0),
-            Cadence::Owner if owner_due => Some(0),
-            Cadence::Owner => None,
-            Cadence::EveryPublication => owner_due.then_some(0),
+        let publish = match cadence {
+            Cadence::Remote => world_due,
+            Cadence::Owner => world_due || owner_due,
+            Cadence::EveryPublication => owner_due,
         };
-        if let Some(pending) = pending {
+        if publish {
             let mut state = simulation.state();
             snapshot_id += 1;
             state.snapshot_id = snapshot_id;
@@ -411,18 +393,8 @@ pub(crate) fn run_observed(
             frame.periodic = true;
             frame.owner_only = cadence == Cadence::Owner && !world_due;
             let encode_started = Instant::now();
-            peer.send(&frame, now, pending).unwrap();
+            peer.send(&frame, now, 0).unwrap();
             totals.down_encode_us += encode_started.elapsed().as_micros();
-            let stats = peer.encoding_stats();
-            totals.raw_world_bytes = stats.raw_world_bytes;
-            totals.framed_world_bytes = stats.framed_world_bytes;
-            totals.independent_bytes = stats.independent_bytes;
-            totals.selected_bytes = stats.selected_bytes;
-            totals.raw_fallback_frames = stats.raw_fallback_frames;
-            totals.produced_world_updates = stats.world_updates;
-            totals.skipped_world_updates = stats.skipped_world_updates;
-            totals.produced_owner_updates = stats.owner_updates;
-            totals.produced_owner_bytes = stats.owner_bytes;
         }
         let decode_started = Instant::now();
         let mut incoming = Vec::new();
@@ -436,10 +408,6 @@ pub(crate) fn run_observed(
             client.receive(&packet, now).unwrap();
             account_down(&mut totals, &packet);
         }
-        let stats = client.stats();
-        totals.down_complete_snapshots = stats.complete_snapshots;
-        totals.down_incomplete_frames = stats.incomplete_frames;
-        totals.down_stale_updates = stats.stale_updates;
         client.acknowledge(now).unwrap();
         totals.up_decode_us += decode_started.elapsed().as_micros();
         while let Ok(Some(packet)) = client.next(now) {
@@ -472,6 +440,12 @@ pub(crate) fn run_observed(
         now = time.now();
         totals.loop_us += started.elapsed().as_micros();
     }
+    totals.encoding = peer.encoding_stats();
+    let stats = client.stats();
+    totals.down_complete_snapshots = stats.complete_snapshots;
+    totals.down_incomplete_frames = stats.incomplete_frames;
+    totals.down_stale_updates = stats.stale_updates;
+
     // Freeze the newest checkpoint's raw representation once, after the run.
     let state = simulation.state();
     totals.state_packed = crate::binary_snapshot::bitpack::to_bytes(&state)
@@ -629,7 +603,9 @@ pub(crate) fn report(
     );
     println!(
         "  produced_owner_updates={} produced_world_updates={} skipped_world_updates={}",
-        totals.produced_owner_updates, totals.produced_world_updates, totals.skipped_world_updates
+        totals.encoding.owner_updates,
+        totals.encoding.world_updates,
+        totals.encoding.skipped_world_updates
     );
     println!(
         "  up_bytes_s={:.1} up_kbps={:.1} up_packets={} batches={} frames={} controls={} batch_bytes={}",
@@ -643,13 +619,13 @@ pub(crate) fn report(
     );
     println!(
         "  raw_world_bytes={} framed_world_bytes={} independent_bytes={} selected_bytes={} raw_fallback_frames={} produced_owner_bytes={} produced_owner_bytes_s={:.1}",
-        totals.raw_world_bytes,
-        totals.framed_world_bytes,
-        totals.independent_bytes,
-        totals.selected_bytes,
-        totals.raw_fallback_frames,
-        totals.produced_owner_bytes,
-        per_s(totals.produced_owner_bytes)
+        totals.encoding.raw_world_bytes,
+        totals.encoding.framed_world_bytes,
+        totals.encoding.independent_bytes,
+        totals.encoding.selected_bytes,
+        totals.encoding.raw_fallback_frames,
+        totals.encoding.owner_bytes,
+        per_s(totals.encoding.owner_bytes)
     );
     println!(
         "  state_packed={} owner_anchor_bytes={} projectiles={} chassis={} hits={} shot_results={} fire_commands={} shots_fired={}",
@@ -710,12 +686,12 @@ mod tests {
             UNLIMITED,
             UNLIMITED,
         );
-        assert_eq!(owner.produced_owner_updates, old.produced_owner_updates);
+        assert_eq!(owner.encoding.owner_updates, old.encoding.owner_updates);
         assert_eq!(owner.down_anchors, old.down_anchors);
-        assert_eq!(owner.produced_world_updates, 32);
-        assert_eq!(old.produced_world_updates, 250);
-        assert_eq!(owner.skipped_world_updates, 0);
-        assert_eq!(owner.down_complete_snapshots, owner.produced_world_updates);
+        assert_eq!(owner.encoding.world_updates, 32);
+        assert_eq!(old.encoding.world_updates, 250);
+        assert_eq!(owner.encoding.skipped_world_updates, 0);
+        assert_eq!(owner.down_complete_snapshots, owner.encoding.world_updates);
     }
 
     /// Run the ablated workloads and sum each section's packed and compressed
@@ -788,7 +764,7 @@ mod tests {
             totals.down_bytes
         );
         assert!(totals.up_batch_bytes <= totals.up_bytes);
-        assert!(totals.produced_world_updates > 0);
+        assert!(totals.encoding.world_updates > 0);
         let down_bytes_s = totals.down_bytes as f64 / 3.;
         let down_kbps = down_bytes_s * 8. / 1000.;
         assert!(down_kbps > 0.);
@@ -796,10 +772,10 @@ mod tests {
         // working feedback path must select fewer bytes than the independent
         // encodings it considered.
         assert!(
-            totals.selected_bytes < totals.independent_bytes,
+            totals.encoding.selected_bytes < totals.encoding.independent_bytes,
             "no baseline feedback reached the encoder: selected={} independent={}",
-            totals.selected_bytes,
-            totals.independent_bytes
+            totals.encoding.selected_bytes,
+            totals.encoding.independent_bytes
         );
     }
 
@@ -818,7 +794,7 @@ mod tests {
             "driving must move the field and change the world stream"
         );
         assert_ne!(
-            drive.raw_world_bytes, fire.raw_world_bytes,
+            drive.encoding.raw_world_bytes, fire.encoding.raw_world_bytes,
             "firing must churn projectiles and change the checkpoint contents"
         );
         assert!(
@@ -833,7 +809,7 @@ mod tests {
         );
         assert_eq!(twelve.chassis, 12);
         assert_ne!(
-            twelve.raw_world_bytes, idle.raw_world_bytes,
+            twelve.encoding.raw_world_bytes, idle.encoding.raw_world_bytes,
             "the twelve-player workload must not replay the idle checkpoint"
         );
     }

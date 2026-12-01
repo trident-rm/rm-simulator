@@ -183,22 +183,7 @@ pub fn prepare_geometry(
                         .collect(),
                 ));
             }
-            Geometry::Boxes => {
-                if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                {
-                    let min = positions.iter().fold(Vec3::splat(f32::INFINITY), |a, p| {
-                        a.min(Vec3::from_array(*p))
-                    });
-                    let max = positions
-                        .iter()
-                        .fold(Vec3::splat(f32::NEG_INFINITY), |a, p| {
-                            a.max(Vec3::from_array(*p))
-                        });
-                    *mesh = Mesh::from(Cuboid::from_size((max - min).max(Vec3::splat(1e-6))))
-                        .translated_by((min + max) * 0.5);
-                }
-            }
+            Geometry::Boxes => replace_with_bounding_box(&mut mesh),
             Geometry::Normal => {}
         }
     }
@@ -211,9 +196,34 @@ pub fn prepare_geometry(
     if case.stadium {
         lighting::spawn_stadium(&mut commands, &mut meshes, &mut materials, low, high);
     }
-    state.report = serde_json::json!({"cad_mesh_entities":query.iter().count(),"cad_unique_meshes":original.len(),"cad_triangles_before":before,"cad_triangles_after":after,"cad_instances":loaded.instances.len(),"bounds_bevy_m":[low.to_array(),high.to_array()]});
+    state.report = serde_json::json!({
+        "cad_mesh_entities": query.iter().count(),
+        "cad_unique_meshes": original.len(),
+        "cad_triangles_before": before,
+        "cad_triangles_after": after,
+        "cad_instances": loaded.instances.len(),
+        "bounds_bevy_m": [low.to_array(), high.to_array()],
+    });
     state.ready = true;
 }
+
+fn replace_with_bounding_box(mesh: &mut Mesh) {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return;
+    };
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for &position in positions {
+        let point = Vec3::from_array(position);
+        min = min.min(point);
+        max = max.max(point);
+    }
+    let size = (max - min).max(Vec3::splat(1e-6));
+    *mesh = Mesh::from(Cuboid::from_size(size)).translated_by((min + max) * 0.5);
+}
+
 fn count(mesh: &Mesh) -> usize {
     mesh.indices().map_or(mesh.count_vertices(), |i| i.len()) / 3
 }

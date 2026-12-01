@@ -769,12 +769,12 @@ fn low_grip_spins_wheels_without_inventing_traction() {
         .unwrap();
     let state = run(&mut physics, 64);
     assert!(state.velocity_m_s[0] < 0.3, "{state:?}");
-    for i in 0..4 {
-        let w = state.wheels[i];
-        let c = w.contact.unwrap();
-        assert!(w.angular_velocity_rad_s.abs() * cfg.wheel_radius_m > 1.0);
-        assert!(c.slip_m_s.abs() > 0.8);
-        assert!(c.drive_force_n.abs() <= cfg.drive_friction * c.load_n + 1e-8);
+    assert_eq!(state.wheels.len(), 4);
+    for wheel in state.wheels {
+        let contact = wheel.contact.unwrap();
+        assert!(wheel.angular_velocity_rad_s.abs() * cfg.wheel_radius_m > 1.0);
+        assert!(contact.slip_m_s.abs() > 0.8);
+        assert!(contact.drive_force_n.abs() <= cfg.drive_friction * contact.load_n + 1e-8);
     }
 }
 

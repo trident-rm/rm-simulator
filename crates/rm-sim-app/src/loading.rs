@@ -218,12 +218,68 @@ fn despawn_splash(mut commands: Commands, splash: Query<Entity, With<Splash>>) {
         commands.entity(entity).despawn();
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_native(
+    args: Args,
+    cached: Option<CadCache>,
+    preload: Option<Preload>,
+    spawn: [f64; 3],
+    yaw: f64,
+    progress: impl Fn(f32, &str),
+) -> Prepared {
+    let path = args.host.cad_assets_path();
+    let practice = args.host.competition.rmul_format().is_some();
+    let cad = if practice {
+        Arc::new(cad_assets::load(&path)?)
+    } else if let Some(cache) = cached {
+        cache.0
+    } else {
+        progress(0.05, "Verifying field files");
+        if let Some(job) = preload {
+            job.0
+                .get_or_init(|| {
+                    cad_assets::load(&path)
+                        .map(Arc::new)
+                        .map_err(|e| format!("{e:#}"))
+                })
+                .clone()
+                .map_err(anyhow::Error::msg)?
+        } else {
+            Arc::new(cad_assets::load(&path)?)
+        }
+    };
+    let minimap = if practice {
+        None
+    } else {
+        crate::minimap::load(&path)
+    };
+    let opened = Session::open(&args, &cad, spawn, yaw, progress)?;
+    let floor = cad
+        .floor
+        .physics_mesh(&cad.root)?
+        .into_flu(cad.floor_top_cad_m);
+    let scenery = cad
+        .arena_static
+        .physics_mesh(&cad.root)?
+        .into_flu(cad.floor_top_cad_m);
+    let bounds = rm_sim_server::layout::arena_boundary_bounds(&floor, &scenery)?;
+    Ok((cad, opened, args, yaw, minimap, bounds))
+}
+
 fn start(world: &mut World) {
     let args = world
         .remove_resource::<JoinRequest>()
         .expect("join request")
         .0;
     let multiplayer = args.connect.is_some() || args.host.listen.is_some();
+    let (side_spawn, side_yaw) = if args.host.competition.rmul_format().is_some() {
+        args.host.competition.practice_spawn(args.team.into(), 0)
+    } else {
+        default_spawn(args.team.into())
+    };
+    let spawn = args.spawn.unwrap_or(side_spawn);
+    let yaw = args.spawn_yaw_deg.map_or(side_yaw, f64::from);
     world.resource_mut::<TitleScreen>().status = None;
     let cached = world
         .get_resource::<CadCache>()
@@ -239,56 +295,7 @@ fn start(world: &mut World) {
             let progress = |value, text: &str| {
                 let _ = sender.send(Update::Progress(value, text.into()));
             };
-            let result = (|| {
-                let practice = args.host.competition.rmul_format().is_some();
-                let cad = if practice {
-                    Arc::new(cad_assets::load(&args.host.cad_assets_path())?)
-                } else {
-                    match cached {
-                        Some(cache) => cache.0,
-                        None => {
-                            progress(0.05, "Verifying field files");
-                            if let Some(job) = preload {
-                                job.0
-                                    .get_or_init(|| {
-                                        cad_assets::load(&args.host.cad_assets_path())
-                                            .map(Arc::new)
-                                            .map_err(|e| format!("{e:#}"))
-                                    })
-                                    .clone()
-                                    .map_err(anyhow::Error::msg)?
-                            } else {
-                                Arc::new(cad_assets::load(&args.host.cad_assets_path())?)
-                            }
-                        }
-                    }
-                };
-                let (side_spawn, side_yaw) = if practice {
-                    args.host.competition.practice_spawn(args.team.into(), 0)
-                } else {
-                    default_spawn(args.team.into())
-                };
-                let spawn = args.spawn.unwrap_or(side_spawn);
-                let yaw = args.spawn_yaw_deg.map_or(side_yaw, f64::from);
-                let minimap = if practice {
-                    None
-                } else {
-                    crate::minimap::load(&args.host.cad_assets_path())
-                };
-                let opened = Session::open(&args, &cad, spawn, yaw, progress)?;
-                let bounds = {
-                    let floor = cad
-                        .floor
-                        .physics_mesh(&cad.root)?
-                        .into_flu(cad.floor_top_cad_m);
-                    let scenery = cad
-                        .arena_static
-                        .physics_mesh(&cad.root)?
-                        .into_flu(cad.floor_top_cad_m);
-                    rm_sim_server::layout::arena_boundary_bounds(&floor, &scenery)?
-                };
-                Ok((cad, opened, args, yaw, minimap, bounds))
-            })();
+            let result = prepare_native(args, cached, preload, spawn, yaw, progress);
             let _ = sender.send(Update::Complete(Box::new(result)));
         });
     #[cfg(target_arch = "wasm32")]
@@ -304,13 +311,6 @@ fn start(world: &mut World) {
                 } else {
                     crate::browser_assets::load(&args).await?
                 };
-                let (side_spawn, side_yaw) = if args.host.competition.rmul_format().is_some() {
-                    args.host.competition.practice_spawn(args.team.into(), 0)
-                } else {
-                    default_spawn(args.team.into())
-                };
-                let spawn = args.spawn.unwrap_or(side_spawn);
-                let yaw = args.spawn_yaw_deg.map_or(side_yaw, f64::from);
                 let opened = Session::open_browser(&args, &cad, spawn, yaw, progress).await?;
                 let bounds = if args.host.competition.rmul_format().is_some() {
                     args.host.competition.practice_bounds()
@@ -430,8 +430,7 @@ fn poll(world: &mut World) {
         to_title(world, None);
         return;
     }
-    let mut outcome: Option<Option<String>> = None;
-    loop {
+    let completed = loop {
         let message = loading
             .receiver
             .lock()
@@ -443,71 +442,67 @@ fn poll(world: &mut World) {
                 loading.text = text;
             }
             Ok(Update::Complete(result)) => match *result {
-                Ok((cad, opened, args, yaw, minimap, bounds)) => {
-                    world.insert_resource(crate::staging::StagingConfig(args.clone()));
-                    world.insert_resource(scene::ArenaBounds(bounds));
-                    world.insert_resource(Gun::new(
-                        opened.session.weapon.shot,
-                        opened.session.weapon.interval_ns,
-                    ));
-                    // Direct CLI joins may skip title preloading; install scenery
-                    // here only when the preload has not already supplied it.
-                    if world
-                        .get_resource::<CadCache>()
-                        .is_none_or(|cache| cache.0.root != cad.root)
-                    {
-                        let instances = scene::cad_instances(
-                            &cad,
-                            !args.host.no_rune,
-                            !opened.session.snapshot.bases.is_empty(),
-                        );
-                        world.resource_mut::<CadSceneStatus>().expected = instances.len();
-                        world.insert_resource(CadSceneConfig {
-                            instances,
-                            rendering: RenderingConfig::field(),
-                        });
-                    }
-                    world.insert_resource(CadCache(cad));
-                    world.insert_resource(CollisionDebug::new(args.collision_view));
-                    world.insert_resource(Player::at(
-                        flu_position(opened.eye_flu),
-                        yaw.to_radians() as f32,
-                        args.spawn_pitch_deg.to_radians(),
-                    ));
-                    if let Some(id) = opened.session.chassis_id {
-                        world.insert_resource(Drive::new(id, args.third_person));
-                    }
-                    if let Some((image, bounds_m)) = minimap
-                        && !world.contains_resource::<crate::minimap::Minimap>()
-                    {
-                        let image = world.resource_mut::<Assets<Image>>().add(image);
-                        world.insert_resource(crate::minimap::Minimap { image, bounds_m });
-                    }
-                    world.insert_resource(opened.session);
-                    world
-                        .run_system_cached(scene::setup_stadium)
-                        .expect("stadium setup");
-                    world.run_system_cached(scene::setup).expect("scene setup");
-                    loading.prepared = true;
-                    break;
-                }
+                Ok(prepared) => break Some(prepared),
                 Err(error) => {
                     let text = format!("Startup failed: {error:#}");
                     error!("{text}");
-                    outcome = Some(Some(text));
-                    break;
+                    to_title(world, Some(text));
+                    return;
                 }
             },
             Err(mpsc::TryRecvError::Disconnected) if !loading.prepared => {
-                outcome = Some(Some("Startup worker stopped unexpectedly".into()));
-                break;
+                to_title(world, Some("Startup worker stopped unexpectedly".into()));
+                return;
             }
-            Err(_) => break,
+            Err(_) => break None,
         }
-    }
-    if let Some(status) = outcome {
-        to_title(world, status);
-        return;
+    };
+    if let Some((cad, opened, args, yaw, minimap, bounds)) = completed {
+        world.insert_resource(crate::staging::StagingConfig(args.clone()));
+        world.insert_resource(scene::ArenaBounds(bounds));
+        world.insert_resource(Gun::new(
+            opened.session.weapon.shot,
+            opened.session.weapon.interval_ns,
+        ));
+        // Direct CLI joins may skip title preloading; install scenery
+        // here only when the preload has not already supplied it.
+        if world
+            .get_resource::<CadCache>()
+            .is_none_or(|cache| cache.0.root != cad.root)
+        {
+            let instances = scene::cad_instances(
+                &cad,
+                !args.host.no_rune,
+                !opened.session.snapshot.bases.is_empty(),
+            );
+            world.resource_mut::<CadSceneStatus>().expected = instances.len();
+            world.insert_resource(CadSceneConfig {
+                instances,
+                rendering: RenderingConfig::field(),
+            });
+        }
+        world.insert_resource(CadCache(cad));
+        world.insert_resource(CollisionDebug::new(args.collision_view));
+        world.insert_resource(Player::at(
+            flu_position(opened.eye_flu),
+            yaw.to_radians() as f32,
+            args.spawn_pitch_deg.to_radians(),
+        ));
+        if let Some(id) = opened.session.chassis_id {
+            world.insert_resource(Drive::new(id, args.third_person));
+        }
+        if let Some((image, bounds_m)) = minimap
+            && !world.contains_resource::<crate::minimap::Minimap>()
+        {
+            let image = world.resource_mut::<Assets<Image>>().add(image);
+            world.insert_resource(crate::minimap::Minimap { image, bounds_m });
+        }
+        world.insert_resource(opened.session);
+        world
+            .run_system_cached(scene::setup_stadium)
+            .expect("stadium setup");
+        world.run_system_cached(scene::setup).expect("scene setup");
+        loading.prepared = true;
     }
     if loading.prepared
         && let Some(mut session) = world.get_resource_mut::<Session>()

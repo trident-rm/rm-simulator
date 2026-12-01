@@ -199,24 +199,14 @@ impl RangeEffects {
         }
         Ok(())
     }
-    fn uniform(self, index: u64, stream: u64) -> f64 {
-        // SplitMix64 finalizer with disjoint counter streams, not shared RNG state.
-        let mut x = index.wrapping_mul(0x9e3779b97f4a7c15) ^ self.seed ^ stream;
-        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-        x ^= x >> 31;
-        // Strictly inside (0,1); avoid log(0) and rounded 1.0.
-        ((x >> 12) as f64 + 0.5) / (1u64 << 52) as f64
-    }
     fn range(self, index: u64, actual_m: f64) -> Option<f64> {
-        if self.uniform(index, 0x10f8ab65) < self.dropout_probability {
+        if super::uniform_sample(self.seed, index, 0x10f8ab65) < self.dropout_probability {
             return None;
         }
         let gaussian = if self.standard_deviation_m == 0. {
             0.
         } else {
-            (-2. * self.uniform(index, 0x9205d34a).ln()).sqrt()
-                * (std::f64::consts::TAU * self.uniform(index, 0xe38b1c79)).cos()
+            super::normal_sample(self.seed, index, 0x9205d34a, 0xe38b1c79)
         };
         Some(actual_m + self.bias_m + self.standard_deviation_m * gaussian)
     }
@@ -684,6 +674,49 @@ mod tests {
         best
     }
 
+    fn assert_scan_matches_linear(
+        scene: &SceneBracket<'_>,
+        after: &SceneCapture,
+        sensor: &MountedLidar,
+        stride: u32,
+    ) {
+        let before = scene.before;
+        let window = sensor
+            .window_between(before.time_ns, after.time_ns, stride)
+            .unwrap()
+            .unwrap();
+        let mut actual = RollingFrame::default();
+        sensor
+            .sample_into(before, after, window, &mut actual)
+            .unwrap();
+        for point in actual.points {
+            let fraction =
+                (point.time_ns - before.time_ns) as f64 / (after.time_ns - before.time_ns) as f64;
+            let transform =
+                before.robot_pose.lerp(&after.robot_pose, fraction) * sensor.robot_from_sensor;
+            let nominal = sensor.pattern.direction(point.sample_index);
+            let direction = Vector::from(
+                sensor
+                    .angular_noise
+                    .unwrap()
+                    .perturb(point.sample_index, nominal)
+                    .unwrap(),
+            );
+            let ray = Ray::new(transform.translation, transform.rotation * direction);
+            let expected = linear_cast(before, after, &ray, 40., fraction);
+            assert_eq!(scene.cast(&ray, 40., fraction), expected);
+            let range = expected
+                .filter(|hit| hit.distance_m >= 0.1)
+                .and_then(|hit| sensor.effects.range(point.sample_index, hit.distance_m))
+                .filter(|value| value.is_finite() && *value >= 0.1 && *value <= 40.);
+            assert_eq!(point.range_m, range);
+            assert_eq!(
+                point.point_sensor_m,
+                range.map(|r| (direction * r).to_array())
+            );
+        }
+    }
+
     #[test]
     fn accelerated_brackets_match_linear_queries_and_complete_acquisitions() {
         let (mut world, robot) = rig();
@@ -725,39 +758,7 @@ mod tests {
                 .with_angular_noise(0.001)
                 .unwrap();
                 for stride in [1, 3, 19, 257] {
-                    let window = sensor
-                        .window_between(0, after.time_ns, stride)
-                        .unwrap()
-                        .unwrap();
-                    let mut actual = RollingFrame::default();
-                    sensor
-                        .sample_into(&before, &after, window, &mut actual)
-                        .unwrap();
-                    for point in actual.points {
-                        let fraction = point.time_ns as f64 / after.time_ns as f64;
-                        let transform = before.robot_pose.lerp(&after.robot_pose, fraction)
-                            * sensor.robot_from_sensor;
-                        let nominal = sensor.pattern.direction(point.sample_index);
-                        let direction = Vector::from(
-                            sensor
-                                .angular_noise
-                                .unwrap()
-                                .perturb(point.sample_index, nominal)
-                                .unwrap(),
-                        );
-                        let ray = Ray::new(transform.translation, transform.rotation * direction);
-                        let expected = linear_cast(&before, &after, &ray, 40., fraction);
-                        assert_eq!(scene.cast(&ray, 40., fraction), expected);
-                        let range = expected
-                            .filter(|h| h.distance_m >= 0.1)
-                            .and_then(|h| sensor.effects.range(point.sample_index, h.distance_m))
-                            .filter(|v| v.is_finite() && *v >= 0.1 && *v <= 40.);
-                        assert_eq!(point.range_m, range);
-                        assert_eq!(
-                            point.point_sensor_m,
-                            range.map(|r| (direction * r).to_array())
-                        );
-                    }
+                    assert_scan_matches_linear(&scene, &after, &sensor, stride);
                 }
             }
         }
