@@ -581,10 +581,11 @@ mod whole_bake_package_tests {
         let terrain = load_terrain(&cad).unwrap();
         assert_eq!(terrain.endpoint_bakes.len(), 2);
         let prepared = PreparedArena::from_terrain(terrain).unwrap();
-        // Cooking drops two degenerate faces; heightfield surfaces and boundary are included.
+        // The reviewed arena dropped 4,924 collision triangles. This total
+        // includes the heightfields and boundary after cooking.
         assert_eq!(
             prepared.geometry().clone().into_triangles().1.len(),
-            121_701
+            116_777
         );
         let motions = cad.rmuc_2027.as_ref().unwrap().motions(&cad, &cad.base);
         let model = components::load(

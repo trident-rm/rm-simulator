@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Hydrated-package integration: native admission, disjoint motion and restore.
-use rm_sim_server::{cad_assets, layout};
+use rm_sim_server::{cad_assets, collision_mesh, layout, math};
 use rm_sim_world::{Field, referee::RefereeCommand};
 
 #[test]
@@ -16,6 +16,7 @@ fn reviewed_field_has_live_motion_native_rules_and_restorable_authority() -> any
     let bindings = cad.rmuc_2027.as_ref().expect("native bindings");
     assert_eq!(bindings.schema_version, 2);
     assert_eq!(bindings.outpost_motion[0].bodies.len(), 13);
+    check_outpost_frames(&cad)?;
     assert_eq!(bindings.parts.len(), 105);
     assert_eq!(bindings.rune_motion.len(), 2);
     assert_eq!(bindings.rune_arms.len(), 2);
@@ -93,5 +94,37 @@ fn reviewed_field_has_live_motion_native_rules_and_restorable_authority() -> any
     field.step(17)?;
     restored.step(17)?;
     assert_eq!(field.snapshot().rmuc_2027, restored.snapshot().rmuc_2027);
+    Ok(())
+}
+
+// Both towers can look correct at rest even when their meshes are swapped.
+// Check each placement against its own scoring faces before the rotors spin.
+fn check_outpost_frames(cad: &cad_assets::CadAssets) -> anyhow::Result<()> {
+    let bindings = cad.rmuc_2027.as_ref().unwrap();
+    let ids = &bindings.report["outpost"].detector_bodies;
+    let visual = cad.root.join(&cad.outpost.file);
+    for path in [&visual, cad.outpost.collision.as_ref().unwrap()] {
+        let parts = collision_mesh::load_glb_parts(path)?;
+        for placement in &cad.outpost.placements {
+            let tower = &bindings.world.outposts[layout::outpost_team(placement).index()];
+            for (id, face) in ids.iter().zip(&tower.detectors) {
+                let name = format!("source_body_{id}");
+                let plate = parts.iter().find(|part| part.name == name).unwrap();
+                // Allow 1 mm beyond the fitted face's half-diagonal.
+                let radius_m = face.half_m[0].hypot(face.half_m[1]) + 0.001;
+                assert!(!plate.mesh.triangles.is_empty());
+                for &index in plate.mesh.triangles.iter().flatten() {
+                    let point = plate.mesh.vertices_m[index as usize];
+                    let [x, y, z] = math::gltf_point(placement, point);
+                    let [cx, cy, cz] = face.pose.translation_m;
+                    assert!(
+                        (x - cx).hypot(y - cy).hypot(z - cz) <= radius_m,
+                        "{} {name} vertex {index} is outside its detector at {cx}, {cy}, {cz}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }

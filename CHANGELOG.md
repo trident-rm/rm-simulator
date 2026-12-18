@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Align RMUC 2027 Outpost visuals and collisions with each tower's rotor and
+  scoring faces. Restore the red armor bars in offline 2026 field copies
+  with `scripts/update-outposts.py`.
+
 - Cache cooked payload shapes across restores and move browser chassis/projectile
   prediction into persistent workers, with bounded queues and failure recovery.
 

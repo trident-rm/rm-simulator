@@ -3,7 +3,7 @@
   "_copyright": "Copyright (c) 2026 hxyulin <hxyulin@proton.me>",
   "storage": "git-lfs",
   "directory": "field-2027",
-  "source": "rm-map-tools reviewed field with native roads, whole-Base endpoint bakes and balanced fixed-Outpost collisions and reviewed coarse Dart station fixtures and shared visual/collision Rune bracket and reviewed optics/frame visual reductions",
+  "source": "rm-map-tools reviewed field with native roads, whole-Base endpoint bakes and balanced fixed-Outpost collisions and reviewed coarse Dart station fixtures and shared visual/collision Rune bracket and reviewed optics/frame visual reductions. Outpost frames follow rmuc2027-articulated-20261217 (41b4abb).",
   "files": {
     "CAD-NOTICE.md": "844b63428ffac42931603e056a8431bb4cca423a8e366c19df1d54436a214143",
     "arena-static-collision.glb": "5b943bb18c62491dac64d56696c09e53953f101bde281f58cf53aa66aee6080d",
@@ -19,8 +19,8 @@
     "collision-bakes/base-transition-cover-11.glb": "90b886513ced786aa161ef860bf7ca022110c2823b14e560614dde2dc231fcaf",
     "collision-bakes/base-transition-cover-12.glb": "09cedb0584a83d4811cfd28a758b58fa56f2f8af896ea2cad745a2d9e838bd06",
     "collision-bakes/base-transition-fixed.glb": "54aca876ce93df3ccafe0896bd324b202397c2925297819d621996eb104a2fee",
-    "collision-bakes/outpost-fixed.glb": "6b394191a2c9aa977e01c108f6b0bfcb46b8990c7fd55ec743248a9c01c5bb9f",
-    "collision-bakes/outpost-rotor.glb": "a5fbbdc9976c7f639f6e330781668ed06dafbcd2ceed6ca185fb095afad628a5",
+    "collision-bakes/outpost-fixed.glb": "ed7cea178f0df2255dbc88ef5cef9e5abbc685c0e25674b4d5cebed1b7d36280",
+    "collision-bakes/outpost-rotor.glb": "fa6080b3e91989b820e025de3892a1eced4140e2cf89cd21496649ccaef3dc30",
     "core-collision-build.json": "55c9ccd2f76d775e639e39c0b10e4ffaf71599a9cf5248fc1c05226640bab6da",
     "core-cover-visual-build.json": "62a7b7757b1e592ce37191441c8f7021b4c458124c6f2f315a85cfdf69fc4711",
     "core-screen-visual-build.json": "b7b4754c8c474e7a70119676e3cdc44abb216a7b60e14ab5bb214b62eefbca9f",
@@ -38,14 +38,14 @@
     "floor-collision.glb": "b15fde3e0e90ffa3052077a6b026294c23659a44bbd4958fa006d8288e51350b",
     "floor.glb": "3176bba13959870cc526bdbbc115424cf79bd8aa5e53dd7d36d81a48953d6e2d",
     "geometry-verification.json": "e94c356ae582e8249da36dbd49f7adeea5364b9e537cc004f1ebcc66d67d6975",
-    "manifest.json": "17c2169e8fdf9def6fb2bc3fe101e62df2228cb122c7442c42edd4b20112e6c4",
+    "manifest.json": "c60ae776eab1b6e8b8fe0b309e43346ff41f43dd5addfdcf1e66b599b96db252",
     "native-terrain-build.json": "9db7dcb49e6fe35c5234fb4d93e7c60730e8e5ee6b58a6cb7ff5f34124233bc1",
     "neutral-visual-build.json": "6e2955c933c5aa190c7609466224efdb42dc98c3cad92dcd95b33cf2b75a777b",
     "outpost-armor-collision-build.json": "0b6c107289234609588181e533bd26bce92136f1ac72962864204b390e579d7d",
-    "outpost-collision.glb": "dc7dcddff3170f41510c1560bf984bc300350e7f59ebe3dada1343cde9ba1635",
+    "outpost-collision.glb": "7e7a0320134ab0706fe60c4f6f5f8514b697dda69122c4bd7e453c439c79af36",
     "outpost-rotor-collision-build.json": "20ece4215eaa1b85fc07df96114af5fe08d969a7c5558a324ea6e89d3ec25772",
     "outpost-upper-visual-build.json": "0dcb4dee93b525089a3cc47ec4a83b635cb624bd00f5e8e2e4153fb3345bfa01",
-    "outpost.glb": "f33a9e4db8e017fc617284462667853bd64e7c8cb5a7050ee6e6adc8e2cdb778",
+    "outpost.glb": "c1e9a0d74b2a384d49ea826de813ed7e62feed431eeeb97d41005381e9aa844b",
     "panel-visual-build.json": "23944713d7128d8a0b8ed844f37dbbf8f3935f518941af968f9186c0a80544ad",
     "resource-fitting-collision-build.json": "72a153b905b3e4c4c3c27bc6c6de112cfe88bd4d87acadb48992cbfc7dfc2203",
     "resource-fitting-visual-build.json": "0aef255344eb2ae3b4447ce33b560044d99b517adaa274926c1fc50e3e559661",
@@ -100,6 +100,6 @@
     "terrain/parts/red-road-surface/texture-markings/reviewed.glb": "fa43cd5a05b5091a61c9982d6f81773c61516adedfed1df85bea3cc4fa19142d",
     "terrain/parts/red-trapezoid-highland/body-2643575/reviewed.glb": "89911fa9c3e3d1ff79598bce10aa850bf870d1f827d695e450dd2012eab38fd3",
     "upper-hardware-visual-build.json": "c95e99a75b5203697bfcfe0fcbd107210a23905d3f3c5a4bbbaebbc5726e3b5a",
-    "whole-entity-collision-build.json": "128f44b33a5313d2ae2368030567728f7e548c195965c6807a2bfb8f5a3e91d8"
+    "whole-entity-collision-build.json": "fbafe54c85ae60dff3ad150409b219324d9dd518e599984d5c2d28f688d9b53e"
   }
 }

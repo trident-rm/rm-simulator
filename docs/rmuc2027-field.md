@@ -10,8 +10,9 @@ remains separate; normal app/server builds now default to the bound 2027 package
 The initial package is a **CAD rest-pose sandbox** with source-colored scenery,
 static collision and chassis exploration. A separately generated, checksummed
 structure binding enables the **RMUC 2027 V1.0.0 control/structure match subset**
-described below. The bundled 2026 field remains unchanged; no 2026 referee,
-armor damage table or rune is enabled on the 2027 field.
+described below. The 2026 field is archived at `rm2026-final`.
+The [December 17 Outpost update](semantic-assets.md#december-17-outpost-fixes)
+aligns both 2027 towers with their own rotor pivots and scoring faces.
 
 ## Current optimization direction
 

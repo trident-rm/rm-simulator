@@ -65,7 +65,10 @@ old checkpoints containing removed rule state cannot be replayed on main.
 
 The historical `field/` package and its inventory have been removed from main;
 retrieve them from `rm2026-final` when needed. The local cleanup preserves a copy
-under ignored `local-assets/field-2026-archive/`. Optional historical terrain
+under ignored `local-assets/field-2026-archive/`. The
+[offline Outpost update](semantic-assets.md#december-17-outpost-fixes)
+uses this archive as input and keeps the corrected package separate.
+Optional historical terrain
 physics tests accept external fixture paths through
 `RM_SIMULATOR_CAD_PHYSICS_FIXTURES` (platform path-list syntax); no runtime or
 test loader discovers that scratch directory automatically.

@@ -862,7 +862,7 @@ def main():
     target = Path(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'target')
     parser.add_argument('--server', type=Path, default=target / 'debug/rm-sim-server')
     parser.add_argument('--app', type=Path, default=target / 'debug/rm-simulator')
-    parser.add_argument('--cad-assets', type=Path, default=Path.home() / 'dev/RM/assets/rm2026-field')
+    parser.add_argument('--cad-assets', type=Path, default=ROOT / 'field-2027')
     parser.add_argument('--ready-timeout', type=float, default=180)
     parser.add_argument('--console-timeout', type=float, default=CONSOLE_TIMEOUT_S,
                         help='Per-console-command deadline; a missed sample is a recorded gap')
