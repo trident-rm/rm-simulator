@@ -26,8 +26,8 @@ provenance of copied code is recorded so that no notice is lost.
 ## Provenance of reused code
 
 The field names, IDs and layouts in `server::referee_protocol` are independently
-modeled in Rust from the user-supplied RoboMaster 2026 University Series
-Communication Protocol V2.0.0 (2026-06-30), published by the RoboMaster Organizing
+modeled in Rust from the RoboMaster 2027 University Series Communication
+Protocol V1.0.0 (2026-10-29), published by the RoboMaster Organizing
 Committee, © 2026 DJI. The manual itself is not redistributed. Its specification
 and DJI's documentation retain their ownership; repository licensing covers the
 local implementation, not ownership of the official protocol. Source identity,

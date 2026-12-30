@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Logical serial payloads, V2.0.0 Tables 1-6–1-49. Bitfields retain their raw
-//! words, including reserved bits. No packed layout, byte codec or CRC is implied.
+//! Logical serial payloads, 2027 V1.0.0 Tables 1-6–1-46. Bitfields retain their
+//! raw words, including reserved bits; [`bitfields`] names the documented ranges.
+//! No packed layout, byte codec or CRC is implied.
+use super::Rate;
 use serde::{Deserialize, Serialize};
 
-/// Serial framing fields, V2.0.0 Tables 1-2–1-4; CRC is caller supplied.
+pub mod bitfields;
+
+/// Serial framing fields, V1.0.0 Tables 1-2–1-4; CRC is caller supplied.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrameHeader {
     /// Start byte, specified as 0xA5.
@@ -26,39 +30,84 @@ impl Default for FrameHeader {
         }
     }
 }
-/// Serial command metadata; overview lengths are not silently treated as normative.
+/// Serial command metadata from Table 1-5.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Descriptor {
     /// Top-level UART command ID.
     pub command_id: u16,
     /// Logical payload name.
     pub name: &'static str,
-    /// Detailed table in the supplied manual.
+    /// Detailed table in the manual.
     pub source: &'static str,
-    /// Length printed in overview Table 1-5; can conflict with the detailed table.
-    pub overview_len: usize,
-    /// Detailed field-table length, or `None` for variable-length interaction data.
-    pub modeled_len: Option<usize>,
+    /// Payload length in bytes; the maximum for variable-length 0x0301.
+    pub payload_len: usize,
+    /// Documented sending rate.
+    pub rate: Rate,
+}
+/// Size a value occupies in the official packed payload, not in Rust memory.
+trait WireSize {
+    fn wire_size(&self) -> usize;
+}
+macro_rules! primitive_wire_size {
+    ($($ty:ty)*) => { $(impl WireSize for $ty { fn wire_size(&self) -> usize { size_of::<$ty>() } })* };
+}
+primitive_wire_size!(u8 i8 u16 i16 u32 u64 f32);
+impl<T: WireSize, const N: usize> WireSize for [T; N] {
+    fn wire_size(&self) -> usize {
+        self.iter().map(T::wire_size).sum()
+    }
+}
+impl<T: WireSize> WireSize for Vec<T> {
+    fn wire_size(&self) -> usize {
+        self.iter().map(T::wire_size).sum()
+    }
+}
+impl WireSize for PositionCm {
+    fn wire_size(&self) -> usize {
+        self.x_cm.wire_size() + self.y_cm.wire_size()
+    }
+}
+impl WireSize for WirelessBuff {
+    fn wire_size(&self) -> usize {
+        self.recovery_percent_per_s.wire_size()
+            + self.cooling_per_s.wire_size()
+            + self.defense_percent.wire_size()
+            + self.vulnerability_percent.wire_size()
+            + self.attack_percent.wire_size()
+    }
+}
+impl WireSize for InteractionData {
+    /// Two-byte subcontent ID plus the content.
+    fn wire_size(&self) -> usize {
+        2 + self.data_len()
+    }
 }
 macro_rules! payloads {
-    ($($name:ident, $id:literal, $overview:literal, $length:expr, $source:literal {
+    ($($name:ident, $id:literal, $length:literal, $rate:expr, $source:literal {
         $($field:ident: $ty:ty = $default:expr => $doc:literal),* $(,)?
     })*) => {
-        $(#[doc = concat!("Logical payload for ", stringify!($id), ", V2.0.0 Table ", $source, ".")]
+        $(#[doc = concat!("Logical payload for ", stringify!($id), ", V1.0.0 Table ", $source, ".")]
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         pub struct $name { $(#[doc = $doc] pub $field: $ty,)* }
         impl Default for $name { fn default() -> Self { Self { $($field: $default,)* } } }
         impl $name {
-            /// Source identity and lengths, independent of Rust memory layout.
+            /// Source identity, length and rate, independent of Rust memory layout.
             pub const DESCRIPTOR: Descriptor = Descriptor { command_id: $id, name: stringify!($name), source: $source,
-                overview_len: $overview, modeled_len: $length };
+                payload_len: $length, rate: $rate };
+            /// Each field's name and packed size in bytes, in declaration order.
+            pub fn layout(&self) -> Vec<(&'static str, usize)> {
+                vec![$((stringify!($field), self.$field.wire_size()),)*]
+            }
         })*
-        /// Every top-level serial command in V2.0.0 Table 1-5.
+        /// Every top-level serial command in V1.0.0 Table 1-5.
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         pub enum Message { $(#[doc = concat!("Table ", $source, ".")] $name($name),)* }
         impl Message {
             /// Descriptor of the contained payload.
             pub fn descriptor(&self) -> Descriptor { match self { $(Self::$name(_) => $name::DESCRIPTOR,)* } }
+            /// Each field's name and packed size in bytes. Declaration order is wire
+            /// order, except 0x0301, whose subcontent ID precedes the sender.
+            pub fn layout(&self) -> Vec<(&'static str, usize)> { match self { $(Self::$name(v) => v.layout(),)* } }
             /// Complete synthetic catalog, using zero-valued fixed-size payloads.
             pub fn templates() -> Vec<Self> { vec![$(Self::$name($name::default()),)*] }
         }
@@ -67,7 +116,7 @@ macro_rules! payloads {
     };
 }
 
-/// One centimetre-resolution map position, Tables 1-36/1-44.
+/// One centimetre-resolution map position, Tables 1-36/1-41.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PositionCm {
     /// Protocol x coordinate in centimetres.
@@ -75,7 +124,7 @@ pub struct PositionCm {
     /// Protocol y coordinate in centimetres.
     pub y_cm: u16,
 }
-/// Buff record shared by the wireless report (7 bytes each), Table 1-48.
+/// Buff record of the wireless report (7 bytes each), Table 1-45.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirelessBuff {
     /// Maximum-HP recovery percentage per second.
@@ -90,39 +139,42 @@ pub struct WirelessBuff {
     pub attack_percent: u16,
 }
 payloads! {
-    GameStatus, 0x0001, 11, Some(11), "1-6" {
-        kind_and_progress: u8 = 0 => "Competition type in bits 0–3; phase in bits 4–7.",
+    GameStatus, 0x0001, 11, Rate::Hz(1), "1-6" {
+        kind_and_progress: u8 = 0 => "Competition type (1 RMUC, 4 RMUL 3v3, 5 RMUL Infantry) and phase; see [`bitfields::GAME_STATUS`].",
         stage_remain_time_s: u16 = 0 => "Remaining phase duration in seconds.",
-        sync_timestamp: u64 = 0 => "Raw NTP/UNIX synchronization timestamp; epoch and units must be supplied by the adapter."
+        sync_timestamp: u64 = 0 => "UNIX time, valid once the robot reaches the referee NTP server; the manual gives no unit."
     }
-    GameResult, 0x0002, 1, Some(1), "1-7" {
+    GameResult, 0x0002, 1, Rate::Triggered, "1-7" {
         winner: u8 = 0 => "Winner code: 0 draw, 1 red, 2 blue."
     }
-    RobotHp, 0x0003, 20, Some(20), "1-8" {
-        ally_1_hp: u16 = 0 => "Own Hero HP (compatibility robot number 1).",
-        ally_2_hp: u16 = 0 => "Own Engineer HP (compatibility robot number 2).",
+    RobotHp, 0x0003, 24, Rate::Hz(3), "1-8" {
+        ally_1_hp: u16 = 0 => "Own Heavy HP; zero when not fielded or ejected, as for every robot here.",
+        reserved: u16 = 0 => "Reserved bytes 2–3.",
         ally_3_hp: u16 = 0 => "Own Infantry 3 HP.",
         ally_4_hp: u16 = 0 => "Own Infantry 4 HP.",
-        damage_difference: i16 = 0 => "Signed damage difference; normalized from the malformed C identifier.",
+        damage_difference: i16 = 0 => "Own total damage minus the opponent's.",
         ally_7_hp: u16 = 0 => "Own Sentry HP.",
-        ally_outpost_hp: u16 = 0 => "Own Outpost HP.",
+        outpost_r_hp: u16 = 0 => "HP of the Outpost on Red's side at round start, whoever owns it now.",
         ally_base_hp: u16 = 0 => "Own Base HP.",
-        enemy_outpost_hp: u16 = 0 => "Opponent Outpost HP.",
-        enemy_base_hp: u16 = 0 => "Opponent Base HP."
+        outpost_b_hp: u16 = 0 => "HP of the Outpost on Blue's side at round start, whoever owns it now.",
+        enemy_base_hp: u16 = 0 => "Opponent Base HP.",
+        ally_control_degree: u16 = 0 => "Own accumulated control points.",
+        enemy_control_degree: u16 = 0 => "Opponent accumulated control points."
     }
-    EventData, 0x0101, 4, Some(4), "1-9" {
-        flags: u32 = 0 => "Raw battlefield event/occupation flags; Table 1-9 defines each bit."
+    EventData, 0x0101, 8, Rate::Hz(1), "1-9" {
+        flags: u32 = 0 => "Activation and Outpost-territory states; see [`bitfields::EVENT`].",
+        flags_2: u32 = 0 => "Base territories, last Dart hit and RMUL control zones; see [`bitfields::EVENT_2`]."
     }
-    RefereeWarning, 0x0104, 3, Some(3), "1-10" {
-        level: u8 = 0 => "Penalty level code.",
-        offending_robot_id: u8 = 0 => "Penalized referee robot ID.",
-        count: u8 = 0 => "Penalty count."
+    RefereeWarning, 0x0104, 3, Rate::TriggeredThenHz(1), "1-10" {
+        level: u8 = 0 => "Last penalty: 1 both teams yellow, 2 yellow, 3 red, 4 forfeit.",
+        offending_robot_id: u8 = 0 => "Penalized referee robot ID; zero for a forfeit or a yellow card to both teams.",
+        count: u8 = 0 => "Violations by that robot at that penalty level."
     }
-    DartInfo, 0x0105, 3, Some(3), "1-11" {
-        remaining_time_s: u8 = 0 => "Dart launch remaining time in seconds.",
-        flags: u16 = 0 => "Raw Dart information bitfield, Table 1-11."
+    DartInfo, 0x0105, 3, Rate::Hz(1), "1-11" {
+        remaining_time_s: u8 = 0 => "Own Dart launch remaining time in seconds.",
+        flags: u16 = 0 => "Last hit, hit count and selected target; see [`bitfields::DART_INFO`]."
     }
-    RobotStatus, 0x0201, 17, Some(17), "1-12" {
+    RobotStatus, 0x0201, 17, Rate::Hz(10), "1-12" {
         robot_id: u8 = 0 => "Official referee ID, not a simulator chassis ID.",
         robot_level: u8 = 0 => "Performance level.",
         current_hp: u16 = 0 => "Current HP.",
@@ -131,9 +183,9 @@ payloads! {
         shooter_barrel_heat_limit: u16 = 0 => "Barrel heat limit.",
         chassis_power_limit_w: u16 = 0 => "Chassis power limit in watts.",
         bullet_speed_limit_m_s: f32 = 0. => "Maximum projectile launching speed in m/s.",
-        power_outputs: u8 = 0 => "Bits 0/1/2 enable gimbal/chassis/shooter; reserved bits retained."
+        power_outputs: u8 = 0 => "24 V outputs; see [`bitfields::POWER_OUTPUTS`]."
     }
-    PowerHeat, 0x0202, 14, Some(14), "1-13" {
+    PowerHeat, 0x0202, 14, Rate::Hz(10), "1-13" {
         reserved_0: u16 = 0 => "Reserved bytes 0–1.",
         reserved_2: u16 = 0 => "Reserved bytes 2–3.",
         reserved_4_bits: u32 = 0 => "Reserved bytes 4–7 as raw bits, not a fabricated power measurement.",
@@ -141,125 +193,126 @@ payloads! {
         shooter_17mm_heat: u16 = 0 => "17 mm barrel heat.",
         shooter_42mm_heat: u16 = 0 => "42 mm barrel heat."
     }
-    RobotPosition, 0x0203, 16, Some(12), "1-14" {
+    RobotPosition, 0x0203, 12, Rate::Hz(1), "1-14" {
         x_m: f32 = 0. => "Protocol-frame x in metres.",
         y_m: f32 = 0. => "Protocol-frame y in metres.",
-        angle_deg: f32 = 0. => "Speed Monitor heading in degrees, zero true north; no invented fourth float."
+        angle_deg: f32 = 0. => "Speed Monitor heading in degrees, zero true north."
     }
-    Buff, 0x0204, 8, Some(8), "1-15" {
-        recovery_percent_per_s: u8 = 0 => "Maximum-HP recovery percentage per second.",
+    Buff, 0x0204, 7, Rate::Hz(3), "1-15" {
+        recovery_percent_per_s: u8 = 0 => "Maximum-HP recovery percentage per second, rounded to nearest.",
         cooling_per_s: u16 = 0 => "Added heat cooling per second.",
         defense_percent: u8 = 0 => "Defense buff in percent.",
         vulnerability_percent: u8 = 0 => "Vulnerability in percent.",
-        attack_percent: u16 = 0 => "Attack buff in percent.",
-        remaining_energy: u8 = 0 => "Protocol chassis-energy value; retain the Table 1-15 encoding."
+        attack_percent: u16 = 0 => "Attack buff in percent; 50 means 50% more damage."
     }
-    Hurt, 0x0206, 1, Some(1), "1-16" {
-        armor_and_reason: u8 = 0 => "Armor ID in bits 0–3; HP-deduction reason in bits 4–7."
+    Hurt, 0x0206, 7, Rate::Triggered, "1-16" {
+        armor_and_reason: u8 = 0 => "Module ID and HP-change type; see [`bitfields::HURT`].",
+        hit_sequence: u16 = 0 => "Hit counter, incremented by one per hit.",
+        hit_position_x_mm: i16 = 0 => "Hit x in millimetres, rightward from the lower-left corner of the detection face.",
+        hit_position_y_mm: i16 = 0 => "Hit y in millimetres, upward from the lower-left corner of the detection face."
     }
-    Shoot, 0x0207, 7, Some(7), "1-17" {
-        projectile_type: u8 = 0 => "Projectile class code.",
-        shooter_number: u8 = 0 => "Shooter identity code.",
+    Shoot, 0x0207, 7, Rate::Triggered, "1-17" {
+        projectile_type: u8 = 0 => "1 for 17 mm, 2 for 42 mm.",
+        shooter_number: u8 = 0 => "Launcher ID: 1 for 17 mm, 3 for 42 mm; 2 is reserved.",
         launching_frequency_hz: u8 = 0 => "Projectile launching rate in Hz.",
-        projectile_speed_m_s: f32 = 0. => "Measured projectile speed in m/s."
+        projectile_speed_m_s: f32 = 0. => "Initial projectile speed in m/s."
     }
-    ProjectileAllowance, 0x0208, 8, Some(8), "1-18" {
-        rounds_17mm: u16 = 0 => "Available 17 mm projectiles.",
-        rounds_42mm: u16 = 0 => "Available 42 mm projectiles.",
+    ProjectileAllowance, 0x0208, 8, Rate::Hz(10), "1-18" {
+        rounds_17mm: u16 = 0 => "The robot's own 17 mm allowance.",
+        rounds_42mm: u16 = 0 => "The 42 mm allowance.",
         remaining_gold: u16 = 0 => "Remaining team gold coins.",
-        fortress_rounds: u16 = 0 => "Fortress reserve 17 mm allowance."
+        fortress_rounds: u16 = 0 => "Fortress reserve allowance, whether or not the robot activates the Fortress."
     }
-    RfidStatus, 0x0209, 5, Some(5), "1-19" {
-        flags: u32 = 0 => "RFID status bits 0–31; exact definitions in Table 1-19.",
-        flags_2: u8 = 0 => "Additional RFID bits, Table 1-19."
+    RfidStatus, 0x0209, 6, Rate::Hz(3), "1-19" {
+        flags: u32 = 0 => "Detected RFID points, zero outside a round; see [`bitfields::RFID`].",
+        flags_2: u16 = 0 => "Remaining tunnel points; see [`bitfields::RFID_2`]."
     }
-    DartClientCommand, 0x020a, 6, Some(6), "1-20" {
-        opening_status: u8 = 0 => "Dart launch opening status code.",
+    DartClientCommand, 0x020a, 6, Rate::Hz(3), "1-20" {
+        opening_status: u8 = 0 => "Dart station gate: 0 open, 1 closed, 2 moving.",
         reserved: u8 = 0 => "Reserved byte.",
-        target_change_time_s: u16 = 0 => "Latest target change time in remaining-match seconds.",
-        latest_launch_cmd_time_s: u16 = 0 => "Latest launch command time in remaining-match seconds."
+        target_change_time_s: u16 = 0 => "Remaining match seconds at the last target change, zero if none.",
+        latest_launch_cmd_time_s: u16 = 0 => "Remaining match seconds at the last launch confirmation, initially zero."
     }
-    GroundRobotPositions, 0x020b, 40, Some(40), "1-21" {
-        positions_m: [[f32; 2]; 4] = [[0.; 2]; 4] => "Hero, Engineer, Infantry 3 and Infantry 4 x/y coordinates in metres.",
-        reserved: [u32; 2] = [0; 2] => "Two reserved 4-byte words; raw bits retained."
+    GroundRobotPositions, 0x020b, 40, Rate::Hz(1), "1-21" {
+        heavy_m: [f32; 2] = [0.; 2] => "Own Heavy x/y in metres.",
+        reserved_8: [u32; 2] = [0; 2] => "Reserved bytes 8–15; raw bits retained.",
+        infantry_3_m: [f32; 2] = [0.; 2] => "Own Infantry 3 x/y in metres.",
+        infantry_4_m: [f32; 2] = [0.; 2] => "Own Infantry 4 x/y in metres.",
+        reserved_32: [u32; 2] = [0; 2] => "Reserved bytes 32–39; raw bits retained."
     }
-    RadarMark, 0x020c, 2, Some(2), "1-22" {
-        tracking_progress: u16 = 0 => "Packed tracking progress/status bitfield, Table 1-22."
+    RadarMark, 0x020c, 2, Rate::Hz(1), "1-22" {
+        mark_progress: u16 = 0 => "Marked robots of both teams; see [`bitfields::RADAR_MARK`]."
     }
-    SentryInfo, 0x020d, 14, Some(14), "1-23" {
-        flags: u32 = 0 => "Primary Sentry decision bitfield.",
-        flags_2: u16 = 0 => "Secondary Sentry decision bitfield.",
-        flags_3: u64 = 0 => "Extended Sentry decision bitfield."
+    SentryInfo, 0x020d, 14, Rate::Hz(1), "1-23" {
+        flags: u32 = 0 => "Exchanges and respawn options; see [`bitfields::SENTRY_INFO`].",
+        flags_2: u16 = 0 => "Combat state, team allowance and posture; see [`bitfields::SENTRY_INFO_2`].",
+        flags_3: u64 = 0 => "Remaining posture seconds; see [`bitfields::SENTRY_INFO_3`]."
     }
-    RadarInfo, 0x020e, 1, Some(1), "1-24" {
-        flags: u8 = 0 => "Radar decision bitfield."
+    RadarInfo, 0x020e, 8, Rate::Hz(1), "1-24" {
+        flags: u8 = 0 => "Double vulnerability and encryption; see [`bitfields::RADAR_INFO`].",
+        flags_2: u8 = 0 => "Armor reinforcement; see [`bitfields::RADAR_INFO_2`].",
+        fortify_center_x_mm: u16 = 0 => "Active reinforcement circle center x in millimetres.",
+        fortify_center_y_mm: u16 = 0 => "Active reinforcement circle center y in millimetres.",
+        fortify_radius_mm: u16 = 0 => "Active reinforcement circle radius in millimetres."
     }
-    RobotInteraction, 0x0301, 118, None, "1-25" {
+    RobotInteraction, 0x0301, 118, Rate::AtMostHz(30), "1-25" {
         sender_id: u16 = 0 => "Official sender ID.",
         receiver_id: u16 = 0 => "Official receiver ID.",
         data: InteractionData = InteractionData::default() => "Typed interaction content, including its subcommand ID."
     }
-    CustomControllerRobot, 0x0302, 30, Some(30), "1-39" {
-        data: [u8; 30] = [0; 30] => "Thirty custom-controller bytes."
-    }
-    MapCommand, 0x0303, 15, Some(12), "1-35" {
-        target_x_m: f32 = 0. => "Selected protocol-frame location x in metres.",
-        target_y_m: f32 = 0. => "Selected protocol-frame location y in metres.",
+    MapCommand, 0x0303, 12, Rate::Triggered, "1-35" {
+        target_x_m: f32 = 0. => "Selected location x in metres, zero when a robot is targeted.",
+        target_y_m: f32 = 0. => "Selected location y in metres, zero when a robot is targeted.",
         keyboard: u8 = 0 => "General keyboard code, zero when absent.",
         enemy_robot_id: u8 = 0 => "Selected opponent robot ID, zero for location commands.",
-        source_id: u16 = 0 => "Official information-source ID; no invented trailing three bytes."
+        source_id: u16 = 0 => "Official information-source ID."
     }
-    MapRobotData, 0x0305, 48, Some(48), "1-36" {
-        positions: [PositionCm; 12] = [PositionCm::default(); 12] => "Opponent 1/2/3/4/6/7 then own 1/2/3/4/6/7, in centimetres."
+    MapRobotData, 0x0305, 48, Rate::AtMostHz(5), "1-36" {
+        positions: [PositionCm; 12] = [PositionCm::default(); 12] => "Opponent Heavy, reserved, Infantry 3, Infantry 4, reserved, Sentry, then the same own slots; 0, 0 means not sent."
     }
-    CustomClientInput, 0x0306, 8, Some(8), "1-43" {
-        keys: u16 = 0 => "Two general key codes in low/high bytes.",
-        x_and_left: u16 = 0 => "Mouse x pixels in bits 0–11; left-button state in bits 12–15.",
-        y_and_right: u16 = 0 => "Mouse y pixels in bits 0–11; right-button state in bits 12–15.",
-        reserved: u16 = 0 => "Reserved final word."
-    }
-    MapPath, 0x0307, 103, Some(105), "1-37" {
+    MapPath, 0x0307, 105, Rate::AtMostHz(1), "1-37" {
         intention: u8 = 0 => "Intention code: 1 attack, 2 defend, 3 move.",
-        start_x_dm: u16 = 0 => "Starting protocol-frame x in decimetres.",
-        start_y_dm: u16 = 0 => "Starting protocol-frame y in decimetres.",
-        delta_x_dm: Vec<i8> = vec![0; 49] => "Exactly 49 successive signed x increments in decimetres.",
-        delta_y_dm: Vec<i8> = vec![0; 49] => "Exactly 49 successive signed y increments in decimetres.",
-        sender_id: u16 = 0 => "Official sender ID; detailed table includes these final two bytes."
+        start_x_dm: u16 = 0 => "Path start x in decimetres from the minimap's lower-left corner.",
+        start_y_dm: u16 = 0 => "Path start y in decimetres from the minimap's lower-left corner.",
+        delta_x_dm: Vec<i8> = vec![0; 49] => "Exactly 49 x increments in decimetres, each from the previous point.",
+        delta_y_dm: Vec<i8> = vec![0; 49] => "Exactly 49 y increments in decimetres, each from the previous point.",
+        sender_id: u16 = 0 => "Official sender ID."
     }
-    CustomInfo, 0x0308, 34, Some(34), "1-38" {
+    CustomInfo, 0x0308, 34, Rate::AtMostHz(3), "1-38" {
         sender_id: u16 = 0 => "Official robot sender ID.",
         receiver_id: u16 = 0 => "Official client receiver ID.",
-        data: [u8; 30] = [0; 30] => "Thirty custom display bytes."
+        data: [u8; 30] = [0; 30] => "Thirty bytes of UTF-16 display text."
     }
-    RobotCustomData, 0x0309, 30, Some(30), "1-40" {
-        data: [u8; 30] = [0; 30] => "Thirty custom robot-to-controller bytes."
+    RobotCustomData2, 0x0310, 300, Rate::AtMostHz(50), "1-39" {
+        data: Vec<u8> = vec![0; 300] => "Exactly 300 robot-to-custom-terminal bytes."
     }
-    RobotCustomData2, 0x0310, 300, Some(300), "1-41" {
-        data: Vec<u8> = vec![0; 300] => "Exactly 300 robot-to-custom-client bytes."
+    RobotCustomData, 0x0311, 60, Rate::AtMostHz(75), "1-40" {
+        data: Vec<u8> = vec![0; 60] => "Exactly 60 custom-terminal-to-robot bytes."
     }
-    RobotCustomData3, 0x0311, 30, Some(30), "1-42" {
-        data: [u8; 30] = [0; 30] => "Thirty custom-client-to-robot bytes."
+    WirelessPositions, 0x0a01, 24, Rate::Hz(10), "1-41" {
+        positions: [PositionCm; 6] = [PositionCm::default(); 6] => "Opponent Heavy, reserved, Infantry 3, Infantry 4, reserved, Sentry in centimetres."
     }
-    WirelessPositions, 0x0a01, 24, Some(24), "1-44" {
-        positions: [PositionCm; 6] = [PositionCm::default(); 6] => "Opponent 1/2/3/4/6/7 positions in centimetres."
+    WirelessHp, 0x0a02, 12, Rate::Hz(10), "1-42" {
+        hp: [u16; 6] = [0; 6] => "Opponent Heavy, reserved, Infantry 3, Infantry 4, reserved, Sentry HP."
     }
-    WirelessHp, 0x0a02, 12, Some(12), "1-45" {
-        hp: [u16; 6] = [0; 6] => "Opponent 1/2/3/4, reserved, 7 HP."
+    WirelessAllowance, 0x0a03, 10, Rate::Hz(10), "1-43" {
+        rounds: [u16; 5] = [0; 5] => "Opponent Heavy, Infantry 3, Infantry 4, reserved, Sentry allowance, Fortress reserve included."
     }
-    WirelessAllowance, 0x0a03, 10, Some(10), "1-46" {
-        rounds: [u16; 5] = [0; 5] => "Opponent 1/3/4/6/7 projectile allowance."
-    }
-    WirelessTeamStatus, 0x0a04, 8, Some(8), "1-47" {
+    WirelessTeamStatus, 0x0a04, 12, Rate::Hz(10), "1-44" {
         remaining_gold: u16 = 0 => "Opponent remaining gold.",
         accumulated_gold: u16 = 0 => "Opponent accumulated gold.",
-        flags: u32 = 0 => "Opponent occupation and traversal flags."
+        flags: u32 = 0 => "Opponent point activations; see [`bitfields::WIRELESS_TEAM`].",
+        flags_2: u32 = 0 => "Opponent traversal and territory control; see [`bitfields::WIRELESS_TEAM_2`]."
     }
-    WirelessBuffs, 0x0a05, 41, Some(41), "1-48" {
-        buffs: [WirelessBuff; 5] = [WirelessBuff::default(); 5] => "Opponent 1/2/3/4/7 buffs, seven bytes per record.",
-        sentry_posture: u8 = 0 => "Opponent Sentry posture/strengthening code.",
-        robot_status: [u8; 5] = [0; 5] => "Opponent 1/2/3/4/7 alive/defeated/invincibility status codes."
+    WirelessBuffs, 0x0a05, 47, Rate::Hz(10), "1-45" {
+        buffs: [WirelessBuff; 5] = [WirelessBuff::default(); 5] => "Opponent Heavy, reserved, Infantry 3, Infantry 4 and Sentry buffs, seven bytes per record.",
+        sentry_posture: u8 = 0 => "Opponent Sentry posture: 1 attack, 2 defense, 3 movement; 4–6 the enhanced forms.",
+        robot_status: [u8; 5] = [0; 5] => "Heavy, reserved, Infantry 3, Infantry 4, Sentry: 0 alive, 1 defeated, 2 invincible, 3 invincible and weakened.",
+        fortify_center_x_mm: u16 = 0 => "Opponent reinforcement circle center x in millimetres, from the detection face's lower-left corner.",
+        fortify_center_y_mm: u16 = 0 => "Opponent reinforcement circle center y in millimetres.",
+        fortify_radius_mm: u16 = 0 => "Opponent reinforcement circle radius in millimetres, zero without information."
     }
-    WirelessKey, 0x0a06, 6, Some(6), "1-49" {
+    WirelessKey, 0x0a06, 6, Rate::Hz(10), "1-46" {
         ascii: [u8; 6] = [0; 6] => "Six ASCII letters/digits of the interference-wave key; zero template is unconfigured."
     }
 }
@@ -343,17 +396,23 @@ pub enum InteractionData {
     },
     /// 0x0120, Table 1-33.
     SentryCommand {
-        /// Complete decision bitfield; reserved bits retained.
+        /// Decision word; see [`bitfields::SENTRY_COMMAND`].
         flags: u32,
     },
     /// 0x0121, Table 1-34.
     RadarCommand {
-        /// Radar decision byte.
+        /// Double-vulnerability request count, incremented by one per request.
         command: u8,
-        /// Password control byte.
+        /// Key instruction: 1 updates the own key, 2 submits a decoded opponent key.
         password_command: u8,
-        /// Six password bytes.
+        /// Six ASCII letters/digits of the key.
         password: [u8; 6],
+        /// Armor reinforcement request count, incremented by one per request.
+        armor_fortify_command: u8,
+        /// Requested reinforcement circle center x in millimetres.
+        fortify_center_x_mm: u16,
+        /// Requested reinforcement circle center y in millimetres.
+        fortify_center_y_mm: u16,
     },
     /// 0x0200–0x02ff, Table 1-25, up to 112 custom bytes.
     RobotData {
@@ -396,7 +455,7 @@ impl InteractionData {
             Self::Figures7(_) => 105,
             Self::Character { .. } => 45,
             Self::SentryCommand { .. } => 4,
-            Self::RadarCommand { .. } => 8,
+            Self::RadarCommand { .. } => 13,
             Self::RobotData { data, .. } => data.len(),
         }
     }
@@ -440,6 +499,9 @@ impl InteractionData {
                 command: 0,
                 password_command: 0,
                 password: [0; 6],
+                armor_fortify_command: 0,
+                fortify_center_x_mm: 0,
+                fortify_center_y_mm: 0,
             },
             Self::default(),
         ]
@@ -452,7 +514,6 @@ impl Message {
         let finite: &[f32] = match self {
             Self::RobotStatus(v) => std::slice::from_ref(&v.bullet_speed_limit_m_s),
             Self::Shoot(v) => std::slice::from_ref(&v.projectile_speed_m_s),
-            Self::GroundRobotPositions(v) => v.positions_m.as_flattened(),
             _ => &[],
         };
         if !finite.iter().all(|x| x.is_finite()) {
@@ -461,6 +522,14 @@ impl Message {
         match self {
             Self::RobotPosition(v)
                 if ![v.x_m, v.y_m, v.angle_deg].into_iter().all(f32::is_finite) =>
+            {
+                Err("nonfinite position")
+            }
+            Self::GroundRobotPositions(v)
+                if ![v.heavy_m, v.infantry_3_m, v.infantry_4_m]
+                    .as_flattened()
+                    .iter()
+                    .all(|x| x.is_finite()) =>
             {
                 Err("nonfinite position")
             }
@@ -473,6 +542,7 @@ impl Message {
                 Err("path requires 49 paired increments")
             }
             Self::RobotCustomData2(v) if v.data.len() != 300 => Err("0x0310 requires 300 bytes"),
+            Self::RobotCustomData(v) if v.data.len() != 60 => Err("0x0311 requires 60 bytes"),
             Self::RobotInteraction(v) => v.data.validate(),
             _ => Ok(()),
         }

@@ -4,21 +4,22 @@
 
 ## Transport-independent Rust data
 
-`rm_sim_server::referee_protocol` models the supplied **2026 University
-Series Communication Protocol V2.0.0 (2026-06-30)**. This communication schema
-is independent of the live RMUC 2027 gameplay identity. No 2026 rule engine or
-season execution path is added.
+`rm_sim_server::referee_protocol` models the official **2027 University Series
+Communication Protocol V1.0.0 (2026-10-29)**. The document covers RMUC and RMUL;
+fields marked RMUL-only are included. The 2026 schema is not kept.
 
 The module provides ordinary, documented Rust structs with serde support:
 
 | API | Coverage |
 |---|---|
-| `serial` | All **35** top-level command IDs from Table 1-5: standard, VTM, non-data and Radar wireless links. |
+| `serial` | All **32** top-level command IDs from Table 1-5: standard, VTM and Radar wireless links. |
+| `serial::bitfields` | Name, offset and width of every documented bit range, for reading and writing the raw words. |
 | `serial::InteractionData` | All **9** Table 1-25 subcontent families: layer deletion, 1/2/5/7 figures, character figures, Sentry and Radar decisions, and application IDs 0x0200–0x02ff. |
-| `client` | All **36** §2.2 topics/commands, plus the nested Radar record, with source sections and field-number/type descriptors. |
+| `client` | All **32** §2.2 topics/commands, plus the nested Radar record, with source sections and field-number/type descriptors. |
+| `Rate` | The documented sending rate of every command and topic. |
 | `serial::FrameHeader`, `VideoHeader` | Logical UART header and §2 HEVC fragment header fields. |
 | `MockData` | Complete, mutable synthetic templates, with structural validation. |
-| `projection::own_robot` | Selected native 2027 own-robot telemetry at one snapshot instant. |
+| `projection` | Native 2027 own-robot, team and match telemetry at one snapshot instant. |
 
 Payloads cover both directions, including controller commands. Constructing one
 never executes it. The library adds no UART/MQTT/ROS transport, byte decoder,
@@ -28,7 +29,8 @@ no `repr(packed)`, transmute or unsafe access. Your adapter owns field-by-field
 encoding, endianness, framing, visibility, rates, queues and transport.
 
 Serial bitfields retain raw unsigned words, including reserved bits; `bits` and
-`with_bits` read/write bounded bit ranges. Figures use separate logical fields
+`with_bits` read/write bounded bit ranges, and `bitfields` names the documented
+ones. `layout()` reports each field's packed byte size. Figures use separate logical fields
 with checks against the documented bit widths. Fixed protocol blocks above 32
 elements use length-checked vectors; their defaults have the required lengths.
 Other fixed arrays remain arrays. Reserved 4-byte values retain raw bits rather
@@ -67,12 +69,12 @@ mock.validate()?;
 ```
 
 Every serial message exposes `descriptor()` with command ID, source table,
-overview length and detailed-table length. `client::Message::descriptor()` gives
-topic, source section and field tags/types. `CATALOG` enumerates each family.
+payload length and rate. `client::Message::descriptor()` gives
+topic, source section, rate and field tags/types. `CATALOG` enumerates each family.
 Templates include custom commands and wireless reports; they are deliberately
 synthetic and do not assert that every mechanism or sensor is simulated.
 
-### Use native own-robot values
+### Use native values
 
 ```rust
 use rm_sim_server::{workload, referee_protocol::projection};
@@ -88,112 +90,120 @@ for payload in telemetry.into_messages() {
 # Ok::<(), &'static str>(())
 ```
 
-`own_robot` reads one immutable snapshot and never advances time. In a running
+The projections read one immutable snapshot and never advance time. In a running
 game obtain `state = host.state()?` and pass `&state.field` and `state.paused`.
-The projection emits stage/clock/pause, own robot connection/HP/level/limits,
-heat/allowance/experience/buffer energy/out-of-combat state, and whether respawn
-is pending. Whole experience and buffer joules round down. Costs, launch counters,
-series scores, unspecified module telemetry and unsupported attributes stay
-absent. It does not automatically mix synthetic templates into live reports.
-Synthetic overlays are an explicit caller choice.
+`game_status` and `team_status` provide the match and team topics. Synthetic
+templates are never mixed into live reports.
+
+| Topic | Filled from native state | Absent |
+|---|---|---|
+| `GameStatus` | round 1, stage, clock, pause, winner, end reason | series length, scores |
+| `GlobalUnitStatus` | Base/Outpost HP, status and territory, robot HP, damage, control points | `robot_bullets` |
+| `GlobalLogisticsStatus` | gold, highest assembled difficulty | accumulated gold, encryption level |
+| `RuneStatusSync` | all fields | — |
+| `RobotStaticStatus` | connection, fielded, alive, ID, Infantry performance types, level, HP, heat, power and buffer limits | robot type, maximum chassis energy |
+| `RobotDynamicStatus` | HP, heat, buffer, experience, allowance, combat state, remote purchases | last projectile speed, projectiles fired, combat countdown |
+| `RobotModuleStatus` | Speed Monitor, localization, armor, supercapacitor, main controller, Heavy launcher permission | power manager, RFID, light strip, VTM |
+| `RobotRespawnStatus` | pending, free respawn, price, paid respawn | total and current progress |
+| `RobotPerformanceSelectionSync` | Infantry performance types, Sentry control mode | — |
+| `SentryStatusSync` | all fields | — |
+| `RobotPosition` | position, with a caller-supplied frame | yaw, robot ID |
+
+Remote-purchase and paid-respawn answers come from trying the purchase on a copy
+of the native rules, so no price is repeated here. Whole experience and buffer
+joules round down.
+
+Nothing is projected for these messages:
+
+- `Event`, `PenaltyInfo`, `RobotInjuryStat`: snapshots keep no such history.
+- `Buff`: the rules expose combined effects, not one entry per buff with its duration.
+- `GlobalSpecialMechanism`, `TechCoreMotionStateSync`: native timers and Core state
+  do not match the documented meaning one to one.
+- `DartSelectTargetStatusSync`: Darts are not simulated.
+- `RobotPathPlanInfo`, `MapClickInfo`: the host keeps these outside the snapshot.
+- Serial messages: only the custom-client messages have a live projection.
 
 Supply an official referee ID explicitly, distinct from the simulator chassis
-ID. The function checks team and compatibility number: Heavy 1/2, Infantry 3/4/5,
-Sentry 7, with +100 for blue. Heavy uses the Engineer type code 2. Opponent Radar
-positions, wireless observations, global roster slots and damage events need
-explicit visibility/roster/event inputs; the projection does not leak them from
-privileged snapshots or synthesize event history from current HP.
+ID. `projection::referee_id` gives the Appendix II number: Heavy 1, Infantry
+3/4/5, Sentry 7, with +100 for Blue. ID 2 is reserved. Opponent positions are not
+projected, so privileged snapshots cannot leak them.
 
-Position is omitted unless you supply `projection::PositionFrame`, specifying
-the arena origin in protocol metres and rotation about up. The resulting position
-is a **chassis-origin truth proxy**, not a noisy/calibrated UWB measurement. Speed
-Monitor heading remains absent because true north and its mounting reference
-need separate calibration. No historical corner-origin assumption is silently
-reused. Simulation time is separate from the serial synchronization UNIX/NTP
-field; the adapter must provide any required absolute clock mapping.
+`PositionFrame::RMUC_2027` is the documented field frame; see
+[Coordinates](#coordinates). The resulting position is a **chassis-origin truth
+proxy**, not a noisy/calibrated localization measurement. Speed Monitor heading
+remains absent because the field's true north is unknown. Simulation time is
+separate from the serial synchronization UNIX/NTP field; the adapter must provide
+any required absolute clock mapping.
 
-### Manual inconsistencies and normalization
+### Source and open points
 
-The source is the supplied English PDF, filename
-`UTF-8__RoboMaster 2026 University Series Communication Protocol V2.0.0（20260630）.pdf`,
-SHA-256 `156aa1311d9a5475095ff9c1a07aa0e67813411ec75df24b2970252ad9b89f70`.
-Detailed numbered tables take precedence over conflicting overview lengths or
-malformed example declarations. No missing bytes are silently padded:
+The source is the official Chinese PDF, *RoboMaster 2027 机甲大师高校系列赛通信协议
+V1.0.0* (2026-10-29), SHA-256
+`109a5e2a82afd3f253a5ac15aef7bb5e0aa354c6b41e3a6ceca7fed889e619e1`. Table 1-5 and
+the detailed tables agree on every payload length.
 
-| Location | Model policy |
-|---|---|
-| 0x0203: Table 1-5 says 16 bytes; Table 1-14 and C example contain 12 | Model x/y/heading (12); retain overview 16 in metadata. |
-| 0x0303: overview says 15; Table 1-35 and C example contain 12 | Model the specified 12 bytes; retain overview 15. |
-| 0x0307: overview says 103; Table 1-37 includes sender at offset 103 | Model 105 bytes including sender; retain overview 103. |
-| §2.2.1 topic KeyboardMouseControl but declaration RemoteControl | Use topic name; retain `RemoteControl` as a Rust alias. |
-| §2.2.6 invalid `optional repeated` | Normalize to repeated fields. |
-| §2.2.8 declaration omits table field 2 | Include `collision_damage`, tag 2. |
-| §2.2.13 declaration omits table field 5 | Include `recipient_id`, tag 5. |
-| §2.2.19 malformed repeated scalar Radar declaration | Use repeated nested Radar records at table field 1, opponent then own 1/2/3/4/6/7. |
-| Table 2-1 DartSelectTargetStatusSync vs §2.2.32 DartSelectControlStatusSync | Use Table 2-1 topic; retain the detailed name as a Rust alias. Normalize invalid `uint` to table uint32. |
-| Invalid identifiers with spaces, duplicate reserved names, HP C typo | Normalize to legal Rust names; preserve field numbers/types and reserved words as raw bits. |
-| §2.2.11 field 3 named like a firing rate but table describes velocity | Preserve normalized identifier; document its m/s meaning. |
+| Location | Document | Model policy |
+|---|---|---|
+| §2.2.19 `RadarInfoToClient` | Declared `repeated uint32 RadarSingleRobotInfo;` without a field number; the table gives number 1 and a nested structure | Repeated nested records at field 1 |
+| §2.2.4 fields 3 and 8 | Named `base_shield`, described as Base territory control | Keep the name, use the described meaning |
+| §2.2.4 field 12 | No order or length for `robot_bullets` | Not projected |
+| §2.2.10 field 5 | No robot type codes | Not projected |
+| §§2.2.9, 2.2.11 | No unit for respawn progress or the combat countdown | Not projected |
+| §2.2.11 field 3 | Named as a rate, described as projectile speed, no unit | Not projected |
+| §2.2.13 | No unit or origin for world x/y/z | x and y in metres in the Table 1-21 frame, as in 0x0203; the link omits z |
+| Encryption level | 0x020E equates own encryption with the opponent's interference difficulty, Table 1-34 with the own difficulty | Not projected |
+| §2.2.14 type 2 | One value for both defense and vulnerability; the sign is not stated | Not projected |
+| Table 1-16 | Hit x/y sizes only; the C structure declares them signed | Signed 16-bit |
+| Table 1-6 | UNIX time without a unit | Raw value |
+| Tables 1-9, 1-24, 1-44 | Upper bits not mentioned | Named `reserved` |
 
-These policies are explicit compatibility interpretations, not confirmation of
-actual firmware serialization. A byte codec should resolve conflicts against
-its target hardware revision before asserting wire compatibility. Removed serial
-0x0304 is intentionally absent.
+Run `cargo test -p rm-sim-server referee_protocol --locked` to check every ID,
+length, byte size, bit range, field number and rate against the document's tables.
 
-Run `cargo test -p rm-sim-server referee_protocol --locked` for full
-catalog inventory, template/JSON round trips, malformed-length/bitfield checks,
-optional-vs-zero behavior and native snapshot projection tests. The existing
-MQTT app link below remains a separate older-schema implementation; it is not
-automatically switched to these full V2.0.0 DTOs.
+## MQTT custom-client link
 
-## Existing MQTT custom-client link
-
-The bridge projects native RMUC 2027 state onto the existing custom-client
-Protobuf schema. Heavy maps to its Engineer type; unsupported energy, series and
-launch-counter telemetry stays absent, and shield fields are absent because
-2027 has no virtual Base shield. This compatibility interface does not run a
-2026 referee.
-
-
-The referee link lets a RoboMaster custom client, such as trident-rm
-`custom-client-27`, run against the simulator instead of the referee system.
-The app embeds an MQTT broker and publishes the official custom-client state
-topics for the robot it pilots, as raw Protobuf, one topic per message name,
-drives that robot from the client's `KeyboardMouseControl`, and with
-`--referee-video` sends the pilot's view as the client's video stream.
+The referee link lets a RoboMaster custom client run against the simulator
+instead of the referee system. The app embeds an MQTT broker and publishes the
+custom-client state topics of the 2027 protocol above for the robot it pilots, as
+raw Protobuf, one topic per message name. It drives that robot from the client's
+`KeyboardMouseControl`, and with `--referee-video` sends the pilot's view as the
+client's video stream. A client built for the 2026 protocol reads several fields
+wrongly, because field numbers now carry other meanings.
 
 It is opt-in twice: build with the `referee-link` feature (`just run-referee`
 does), then pass `--referee-link`.
 
 ~~~sh
-just run-referee --play --robot hero --referee-link --referee-video
+just run-referee --play --robot infantry-3 --referee-link --referee-video
 # The custom client connects as it would to the referee system:
-./build/rm-client --broker tcp://127.0.0.1:3333 --client-id 1
+./build/rm-client --broker tcp://127.0.0.1:3333 --client-id 3
 ~~~
 
 `--referee-link` listens on `127.0.0.1:3333`. Pass an address, for example
 `--referee-link 0.0.0.0:3333`, to accept a client on another machine; the
 broker has no authentication. `--client-id` on the client must be this robot's
-referee ID (red 1-7, blue 101-107) so it shows the right side.
+referee ID so it shows the right side: Heavy 1, Infantry 3–5, Sentry 7, with +100
+for Blue.
 
 ## Topics
 
 | Topic | Rate | Content |
 |---|---|---|
-| `GameStatus` | 5 Hz | Stage from the referee phase, stage clock, round, round wins as scores, pause |
-| `GlobalUnitStatus` | 1 Hz | Base, shield and outpost HP of both sides; robot HP by number; damage dealt |
-| `RobotStaticStatus` | 1 Hz | Referee ID, type, level, maximum HP, heat limit and cooling, chassis power |
-| `RobotDynamicStatus` | 10 Hz | HP, heat, allowance for the robot's caliber, chassis energy, experience, shots, out of combat |
-| `RobotPosition` | 1 Hz | Own chassis position |
-| `RadarInfoToClient` | 1 Hz | Every numbered robot's position, opponent first |
+| `GameStatus` | 5 Hz | Stage, stage clock, round, pause, and the result while settling |
+| `GlobalUnitStatus` | 1 Hz | Base and Outpost HP, status and territory; HP of robots 1, 3, 4, 7 of both sides; damage; control points |
+| `RobotStaticStatus` | 1 Hz | Referee ID, performance types, level, maximum HP, heat limit and cooling, chassis power, buffer |
+| `RobotDynamicStatus` | 10 Hz | HP, heat, allowance, buffer energy, experience, out of combat, remote purchases |
+| `RobotPosition` | 1 Hz | Own chassis x and y |
+| `RadarInfoToClient` | 1 Hz | Position and special mark of robots 1, 3, 4, 7, opponent first |
 
-Fields the simulation does not model stay absent rather than zero: series
-length, base and outpost status codes, buffer energy, last launch speed and
-yaw. Radar positions go to every client at 1 Hz, which is more than a real
-client receives.
+Fields the simulation does not model, or the document leaves open, stay absent
+rather than zero; the tables above list them. The document sends
+`RadarInfoToClient` when the Radar triggers it. The link sends true positions of
+every robot at 1 Hz instead, which is more than a real client receives.
 
-Referee IDs come from the roster's robot (Infantry 3, 4 or 5), or from the kind
-where only one number fits. Robot numbers with no robot on the field report 0
-HP and radar position 0, 0.
+Infantry numbers come from the roster. A pilot without one has no referee ID, and
+the link then sends no own-robot topics. Robot numbers with no robot on the field
+report 0 HP and radar position 0, 0.
 
 ## Control
 
@@ -224,17 +234,20 @@ back from the GPU and encoded by an `ffmpeg` child process with libx265
 (ultrafast, zero latency, 3 Mbit/s, a keyframe every second); `ffmpeg` must be
 on `PATH`. The rendering costs a second view of the scene.
 
-Each access unit is one UDP frame in the official format: an 8-byte big-endian
+Each access unit is one UDP frame: an 8-byte big-endian
 header (frame number, fragment index, access unit size) and at most 1400
-payload bytes per packet. Access units are split at the encoder's delimiters,
+payload bytes per packet. This differs from the 2027 document, which specifies
+1920 x 1080 at 60 frames per second and limits the whole packet, header included,
+to 1400 bytes; a client with a 1400-byte buffer would truncate the largest
+packets. Access units are split at the encoder's delimiters,
 so a frame leaves once the next one is encoded, adding one frame of latency.
 Frames are dropped, not queued, while the encoder is behind.
 
 ## Coordinates
 
-The protocol world frame is assumed to have its origin at the red-side corner
-with x towards blue, in metres; radar positions are in centimetres. The
-simulator puts red on +x with the origin at the field centre, so
-`to_protocol_frame` turns positions a half turn about the centre. The custom
-client uses the same assumption; it has not been confirmed against the V2.0.0
-protocol.
+The note to Table 1-21 defines the field frame. Its origin is the fence corner by
+Red's supply station, x runs along the long side towards Blue, and y runs along
+the short side towards Red's landing pad. In the simulator that corner is at
+(+14, +7.5) m, so `PositionFrame::RMUC_2027` turns positions a half turn about
+the field centre. Both teams use this one frame. `RobotPosition` is in metres and
+Radar positions are in centimetres.

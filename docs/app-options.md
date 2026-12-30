@@ -320,8 +320,8 @@ model, physics and launcher. See [the approximation policy](assembly-workbench.m
 
 ## Map interaction controller interface
 
-Source: the supplied *RoboMaster 2026 University Series Communication Protocol
-V2.0.0 (2026-06-30)*, §1.3.1/Table 1-35 (`0x0303`), §§2.2.17–2.2.18
+Source: the *RoboMaster 2027 University Series Communication Protocol
+V1.0.0 (2026-10-29)*, §1.3.1/Table 1-35 (`0x0303`), §§2.2.17–2.2.18
 (`MapClickInfo`/`MapClickCmd`), and Appendix II robot/client identities.
 
 `Command::MapInteraction(Interaction)` carries a logical recipient, attack/defend/
@@ -355,8 +355,8 @@ below consumes location intents; Sentry combat modes remain unimplemented.
 
 This implements semantic simulator messages, not UART frames or MQTT topics.
 Coordinates stay in world FLU metres, and chassis ids stay simulator ids.
-Legacy source/opponent wire ids are supplied only when the 2026 mapping is known;
-Sentry client ids absent from Appendix II and 2027 mappings remain unspecified.
+Source and opponent wire ids stay absent in native 2027 matches; Appendix II
+defines no Sentry client id.
 A future hardware bridge must perform explicit referee-frame/identity conversion.
 The protocol's initial five serial copies at 100 ms intervals and subsequent
 1 Hz refresh are not generated over the simulator's reliable transport; event

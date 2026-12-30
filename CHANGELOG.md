@@ -19,6 +19,12 @@
   published suppression causes, and launcher installation needs no confirmation
   shot. A permanent heat lock now needs heat above the threshold.
 
+- Move the referee data models and the MQTT referee link to the 2027
+  communication protocol V1.0.0 and drop the 2026 schema. Heavy is referee ID 1,
+  the link publishes Outpost and Base territory, control points and match
+  results, and custom clients need the 2027 message definitions. See
+  [docs/referee-link.md](docs/referee-link.md).
+
 - Align RMUC 2027 Outpost visuals and collisions with each tower's rotor and
   scoring faces with `scripts/update-outposts.py`.
 
@@ -568,9 +574,9 @@
   workers, add compact clock/control endpoints and avoid full snapshots in
   per-input revision checks and per-tick chassis control.
 
-- Add transport-independent referee data models for all 35 serial IDs, nine
-  interaction families and 36 custom-client topics from communication protocol
-  V2.0.0. Include configurable mock templates, schema metadata, bounds checks
+- Add transport-independent referee data models for every serial ID, interaction
+  family and custom-client topic of the communication protocol. Include
+  configurable mock templates, schema metadata, bounds checks
   and explicit native own-robot telemetry projection; document manual conflicts.
 
 - Add leased external robot control with body/world velocity and heading-vector

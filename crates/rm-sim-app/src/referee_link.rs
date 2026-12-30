@@ -4,24 +4,25 @@
 //! RoboMaster custom-client protocol for the robot this app pilots, so a real
 //! custom client can be tested against the simulation.
 //!
-//! This retains the older custom-client wire schema as a compatibility bridge,
-//! projecting native 2027 state. It does not implement a 2026 referee.
+//! Messages follow the 2027 University Series Communication Protocol V1.0.0
+//! (2026-10-29) §2. The server's `referee_protocol::projection` maps native 2027
+//! state to them; this module only adds the wire encoding and the schedule.
 //!
 //! Enabled by the `referee-link` Cargo feature and `--referee-link`. A custom
 //! client connects to the broker as it would to the referee system and
 //! receives the state topics below, built from the session's newest host
 //! snapshot at the protocol's rates. Payloads are raw Protobuf, one topic per
-//! message name. Fields the simulation does not model are left absent, never
-//! sent as zero.
+//! message name. Fields the simulation does not model, or whose meaning the
+//! document leaves open, are left absent, never sent as zero.
 //!
 //! | Topic | Rate | Source |
 //! |---|---|---|
-//! | `GameStatus` | 5 Hz | native phase and single-round clock |
-//! | `GlobalUnitStatus` | 1 Hz | Base/Outpost HP; robot HP by compatibility number |
-//! | `RobotStaticStatus` | 1 Hz | own robot id, type, level and limits |
-//! | `RobotDynamicStatus` | 10 Hz | own robot HP, heat, allowance, energy, experience |
+//! | `GameStatus` | 5 Hz | native phase, single-round clock and result |
+//! | `GlobalUnitStatus` | 1 Hz | Base/Outpost HP and territories; robot HP by number |
+//! | `RobotStaticStatus` | 1 Hz | own robot id, performance types, level and limits |
+//! | `RobotDynamicStatus` | 10 Hz | own robot HP, heat, allowance, buffer, experience, remote purchases |
 //! | `RobotPosition` | 1 Hz | own chassis position |
-//! | `RadarInfoToClient` | 1 Hz | every numbered robot's position |
+//! | `RadarInfoToClient` | 1 Hz | every numbered robot's position and special mark |
 //!
 //! Radar positions are sent for every robot at 1 Hz, which is more than a
 //! real client receives; this is a test harness.
@@ -34,42 +35,42 @@ use std::time::{Duration, Instant};
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
-use rm_sim_server::layout::FIELD_HALF_LENGTH_M;
 use rm_sim_server::protocol::PlayerInfo;
+use rm_sim_server::referee_protocol::{
+    client,
+    projection::{self, PositionFrame},
+};
 use rm_sim_world::referee::game_team;
-use rm_sim_world::rmuc_2027::match_rules::{GroundRole, Phase, Robot};
 use rm_sim_world::{FieldSnapshot, Team};
 
 use crate::loading::Screen;
 use crate::session::Session;
 
-/// Half the field's width along y, in metres (Figure 4-5, 15 m overall).
-const FIELD_HALF_WIDTH_M: f64 = 7.5;
-
-/// Robot numbers in `GlobalUnitStatus.robot_health`, per side.
-const UNIT_NUMBERS: [u8; 5] = [1, 2, 3, 4, 7];
-/// Robot numbers in `RadarInfoToClient.radar_info`, per side.
-const RADAR_NUMBERS: [u8; 6] = [1, 2, 3, 4, 6, 7];
+/// Robot numbers in `RadarInfoToClient.radar_info`, per side (§2.2.19).
+const RADAR_NUMBERS: [u8; 4] = [1, 3, 4, 7];
 
 /// Protobuf messages of the custom-client protocol, with the field numbers of
-/// the V1.3.0 schema (`proto/rm26.proto` in trident-rm `custom-client-27`).
-/// Only the messages the link sends are defined.
+/// the 2027 V1.0.0 document. Only the fields the link sends or reads are defined.
 pub mod wire {
-    /// Match round, score, stage and clock.
+    use rm_sim_server::referee_protocol::client;
+
+    /// Copy the fields a message sends from the transport-independent message.
+    macro_rules! from_client {
+        ($name:ident { $($field:ident),* $(,)? }) => {
+            impl From<client::$name> for $name {
+                fn from(message: client::$name) -> Self {
+                    Self { $($field: message.$field),* }
+                }
+            }
+        };
+    }
+
+    /// Match round, stage, clock and result, §2.2.3.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct GameStatus {
         /// One-based current round.
         #[prost(uint32, optional, tag = "1")]
         pub current_round: Option<u32>,
-        /// Rounds in the series.
-        #[prost(uint32, optional, tag = "2")]
-        pub total_rounds: Option<u32>,
-        /// Red's series score.
-        #[prost(uint32, optional, tag = "3")]
-        pub red_score: Option<u32>,
-        /// Blue's series score.
-        #[prost(uint32, optional, tag = "4")]
-        pub blue_score: Option<u32>,
         /// 0 not started, 1 preparation, 2 self-check, 3 countdown, 4 in match, 5 settling.
         #[prost(uint32, optional, tag = "5")]
         pub current_stage: Option<u32>,
@@ -82,30 +83,57 @@ pub mod wire {
         /// Whether the match is paused.
         #[prost(bool, optional, tag = "8")]
         pub is_paused: Option<bool>,
+        /// 0 draw, 1 red, 2 blue; 255 unless settling.
+        #[prost(uint32, optional, tag = "9")]
+        pub game_result: Option<u32>,
+        /// Deciding comparison, 1-5; 255 unless settling.
+        #[prost(uint32, optional, tag = "10")]
+        pub end_reason: Option<u32>,
     }
+    from_client!(GameStatus {
+        current_round,
+        current_stage,
+        stage_countdown_sec,
+        stage_elapsed_sec,
+        is_paused,
+        game_result,
+        end_reason
+    });
 
-    /// Bases, outposts and robot HP of both sides, own side first.
+    /// Bases, Outposts, robot HP, damage and control of both sides, §2.2.4.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct GlobalUnitStatus {
-        /// Own base HP.
+        /// Own Base HP.
         #[prost(uint32, optional, tag = "1")]
         pub base_health: Option<u32>,
-        /// Own base shield.
+        /// 0 has 100% defense, 1 has not and is closed, 2 has not and is open.
+        #[prost(uint32, optional, tag = "2")]
+        pub base_status: Option<u32>,
+        /// Own Base territory: 1 own, 2 opponent temporary.
         #[prost(uint32, optional, tag = "3")]
         pub base_shield: Option<u32>,
-        /// Own outpost HP.
+        /// Red-side Outpost HP.
         #[prost(uint32, optional, tag = "4")]
-        pub outpost_health: Option<u32>,
-        /// Opponent base HP.
+        pub outpost_r_health: Option<u32>,
+        /// 1 own full, 2 own temporary, 3 opponent temporary, 4 opponent full.
+        #[prost(uint32, optional, tag = "5")]
+        pub outpost_r_status: Option<u32>,
+        /// Opponent Base HP.
         #[prost(uint32, optional, tag = "6")]
         pub enemy_base_health: Option<u32>,
-        /// Opponent base shield.
+        /// Opponent Base, coded as `base_status`.
+        #[prost(uint32, optional, tag = "7")]
+        pub enemy_base_status: Option<u32>,
+        /// Opponent Base territory: 1 opponent, 2 own temporary.
         #[prost(uint32, optional, tag = "8")]
         pub enemy_base_shield: Option<u32>,
-        /// Opponent outpost HP.
+        /// Blue-side Outpost HP.
         #[prost(uint32, optional, tag = "9")]
-        pub enemy_outpost_health: Option<u32>,
-        /// HP of own robots 1, 2, 3, 4, 7, then the opponent's.
+        pub outpost_b_health: Option<u32>,
+        /// Coded as `outpost_r_status`.
+        #[prost(uint32, optional, tag = "10")]
+        pub outpost_b_status: Option<u32>,
+        /// HP of own robots 1, 3, 4, 7, then the opponent's.
         #[prost(uint32, repeated, tag = "11")]
         pub robot_health: Vec<u32>,
         /// Own total damage dealt.
@@ -114,23 +142,52 @@ pub mod wire {
         /// Opponent total damage dealt.
         #[prost(uint32, optional, tag = "14")]
         pub total_damage_enemy: Option<u32>,
+        /// Own accumulated control points.
+        #[prost(uint32, optional, tag = "15")]
+        pub total_cp_ally: Option<u32>,
+        /// Opponent accumulated control points.
+        #[prost(uint32, optional, tag = "16")]
+        pub total_cp_enemy: Option<u32>,
     }
+    from_client!(GlobalUnitStatus {
+        base_health,
+        base_status,
+        base_shield,
+        outpost_r_health,
+        outpost_r_status,
+        enemy_base_health,
+        enemy_base_status,
+        enemy_base_shield,
+        outpost_b_health,
+        outpost_b_status,
+        robot_health,
+        total_damage_ally,
+        total_damage_enemy,
+        total_cp_ally,
+        total_cp_enemy
+    });
 
-    /// The connected robot's identity and limits.
+    /// The connected robot's identity and limits, §2.2.10.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct RobotStaticStatus {
         /// 0 not connected, 1 connected.
         #[prost(uint32, optional, tag = "1")]
         pub connection_state: Option<u32>,
+        /// 0 fielded, 1 not fielded.
+        #[prost(uint32, optional, tag = "2")]
+        pub field_state: Option<u32>,
         /// 0 unknown, 1 alive, 2 defeated.
         #[prost(uint32, optional, tag = "3")]
         pub alive_state: Option<u32>,
-        /// Referee robot id: red 1-7, blue 101-107.
+        /// Referee robot id, Appendix II.
         #[prost(uint32, optional, tag = "4")]
         pub robot_id: Option<u32>,
-        /// 1 Hero, 2 Engineer, 3 Infantry, 4 Drone, 5 Sentry.
-        #[prost(uint32, optional, tag = "5")]
-        pub robot_type: Option<u32>,
+        /// 1 cooling first, 2 burst first.
+        #[prost(uint32, optional, tag = "6")]
+        pub performance_system_shooter: Option<u32>,
+        /// 1 HP first, 2 power first.
+        #[prost(uint32, optional, tag = "7")]
+        pub performance_system_chassis: Option<u32>,
         /// Current level.
         #[prost(uint32, optional, tag = "8")]
         pub level: Option<u32>,
@@ -146,9 +203,26 @@ pub mod wire {
         /// Chassis power limit, watts.
         #[prost(uint32, optional, tag = "12")]
         pub max_power: Option<u32>,
+        /// Maximum buffer energy, joules.
+        #[prost(uint32, optional, tag = "13")]
+        pub max_buffer_energy: Option<u32>,
     }
+    from_client!(RobotStaticStatus {
+        connection_state,
+        field_state,
+        alive_state,
+        robot_id,
+        performance_system_shooter,
+        performance_system_chassis,
+        level,
+        max_health,
+        max_heat,
+        heat_cooldown_rate,
+        max_power,
+        max_buffer_energy
+    });
 
-    /// The connected robot's live state.
+    /// The connected robot's live state, §2.2.11.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct RobotDynamicStatus {
         /// Current HP.
@@ -157,24 +231,41 @@ pub mod wire {
         /// Current barrel heat.
         #[prost(float, optional, tag = "2")]
         pub current_heat: Option<f32>,
-        /// Remaining chassis energy.
-        #[prost(uint32, optional, tag = "4")]
-        pub current_chassis_energy: Option<u32>,
+        /// Current buffer energy, joules.
+        #[prost(uint32, optional, tag = "5")]
+        pub current_buffer_energy: Option<u32>,
         /// Current experience.
         #[prost(uint32, optional, tag = "6")]
         pub current_experience: Option<u32>,
-        /// Projectiles fired.
-        #[prost(uint32, optional, tag = "8")]
-        pub total_projectiles_fired: Option<u32>,
+        /// Experience still needed for the next level.
+        #[prost(uint32, optional, tag = "7")]
+        pub experience_for_upgrade: Option<u32>,
         /// Remaining projectile allowance.
         #[prost(uint32, optional, tag = "9")]
         pub remaining_ammo: Option<u32>,
         /// Whether the robot is out of combat.
         #[prost(bool, optional, tag = "10")]
         pub is_out_of_combat: Option<bool>,
+        /// Whether remote HP can be bought.
+        #[prost(bool, optional, tag = "12")]
+        pub can_remote_heal: Option<bool>,
+        /// Whether remote allowance can be bought.
+        #[prost(bool, optional, tag = "13")]
+        pub can_remote_ammo: Option<bool>,
     }
+    from_client!(RobotDynamicStatus {
+        current_health,
+        current_heat,
+        current_buffer_energy,
+        current_experience,
+        experience_for_upgrade,
+        remaining_ammo,
+        is_out_of_combat,
+        can_remote_heal,
+        can_remote_ammo
+    });
 
-    /// The connected robot's position.
+    /// The connected robot's position, §2.2.13.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct RobotPosition {
         /// World x, metres.
@@ -184,8 +275,11 @@ pub mod wire {
         #[prost(float, optional, tag = "2")]
         pub y: Option<f32>,
     }
+    from_client!(RobotPosition { x, y });
 
-    /// Robot positions, opponent 1, 2, 3, 4, 6, 7 then own.
+    /// Robot positions, opponent 1, 3, 4, 7 then own, §2.2.19. The document omits
+    /// the field's number and type in its declaration; the table gives number 1
+    /// and the nested structure.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct RadarInfoToClient {
         /// One entry per robot number; 0, 0 when unknown.
@@ -202,9 +296,12 @@ pub mod wire {
         /// World y, centimetres.
         #[prost(uint32, optional, tag = "2")]
         pub target_pos_y: Option<u32>,
+        /// Special mark: 0 no, 1 yes, 2 yes with an offline localization module.
+        #[prost(uint32, optional, tag = "3")]
+        pub is_high_light: Option<u32>,
     }
 
-    /// The client's keyboard and mouse, sent at 75 Hz.
+    /// The client's keyboard and mouse, sent at 75 Hz, §2.2.1.
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct KeyboardMouseControl {
         /// Mouse motion since the last message; negative is left.
@@ -245,197 +342,83 @@ pub struct View<'a> {
     pub paused: bool,
 }
 
-/// Converts simulation world metres to the protocol's world frame.
-///
-/// ASSUMPTION shared with the custom client (`src/field_map.h` there), not yet
-/// confirmed against the V2.0.0 protocol: the origin is the red-side corner
-/// with x towards blue. Red holds +x here, so the conversion is a half turn
-/// about the field centre.
-pub fn to_protocol_frame(x_m: f64, y_m: f64) -> (f64, f64) {
-    (FIELD_HALF_LENGTH_M - x_m, FIELD_HALF_WIDTH_M - y_m)
-}
-
-/// Referee id, red 1-7 and blue 101-107: from the roster, which knows the
-/// Infantry numbers, else from the kind when only one number fits.
-fn referee_number(roster: &[PlayerInfo], robot: &Robot) -> Option<u8> {
+/// The Infantry number the roster gives a chassis.
+fn infantry_number(roster: &[PlayerInfo], chassis: u32) -> Option<u8> {
     roster
         .iter()
-        .find(|player| player.chassis == Some(robot.id))
+        .find(|player| player.chassis == Some(chassis))
         .and_then(|player| player.robot)
         .map(|robot| robot.number())
-        .or(match robot.role {
-            GroundRole::Heavy => Some(2),
-            GroundRole::Sentry => Some(7),
-            GroundRole::Infantry => None,
-        })
 }
 
-fn referee_id(team: Team, number: u8) -> u32 {
-    match team {
-        Team::Red => u32::from(number),
-        Team::Blue => 100 + u32::from(number),
-    }
+/// `GameStatus` from the native phase, clock and result.
+pub fn game_status(view: &View) -> Option<client::GameStatus> {
+    projection::game_status(view.field, view.paused).ok()
 }
 
-fn whole_seconds(ns: u64) -> i32 {
-    i32::try_from(ns.div_ceil(1_000_000_000)).unwrap_or(i32::MAX)
+/// `GlobalUnitStatus` for this app's side.
+pub fn global_units(view: &View) -> Option<client::GlobalUnitStatus> {
+    projection::team_status(view.field, view.team, |id| infantry_number(view.roster, id))
+        .ok()
+        .map(|team| team.units)
 }
 
-/// Compatibility projection onto the custom-client wire schema. The current
-/// simulator runs one 2027 round; series fields and unsupported telemetry stay absent.
-pub fn game_status(view: &View) -> Option<wire::GameStatus> {
+/// Telemetry of the piloted chassis. An Infantry without a roster number has no
+/// referee ID, so nothing is sent for it.
+pub fn own_robot(view: &View) -> Option<projection::OwnTelemetry> {
+    let chassis = view.chassis?;
     let game = &view.field.rmuc_2027.as_ref()?.game;
-    let (stage, countdown, elapsed) = match game.phase {
-        Phase::Idle => (0, None, None),
-        Phase::Countdown => (3, Some(whole_seconds(game.countdown_ns)), None),
-        Phase::Running => (
-            4,
-            Some(whole_seconds(
-                420_000_000_000u64.saturating_sub(game.elapsed_ns()),
-            )),
-            Some(whole_seconds(game.elapsed_ns())),
-        ),
-        Phase::Finished => (5, None, None),
-    };
-    Some(wire::GameStatus {
-        current_round: (game.phase != Phase::Idle).then_some(1),
-        total_rounds: None,
-        red_score: None,
-        blue_score: None,
-        current_stage: Some(stage),
-        stage_countdown_sec: countdown,
-        stage_elapsed_sec: elapsed,
-        is_paused: Some(view.paused),
-    })
-}
-
-/// Native HP projected onto the compatibility message's fixed robot slots.
-/// Shield fields stay absent because RMUC 2027 has no virtual Base shield.
-pub fn global_units(view: &View) -> Option<wire::GlobalUnitStatus> {
-    let game = &view.field.rmuc_2027.as_ref()?.game;
-    let own = game_team(view.team).index();
-    let enemy = game_team(view.team.other()).index();
-    let health = |team: Team, number: u8| {
-        game.robots
-            .iter()
-            .find(|r| r.team == game_team(team) && referee_number(view.roster, r) == Some(number))
-            .map_or(0, |r| r.hp)
-    };
-    Some(wire::GlobalUnitStatus {
-        base_health: Some(game.base_hp[own]),
-        base_shield: None,
-        outpost_health: Some(game.outpost_hp[own]),
-        enemy_base_health: Some(game.base_hp[enemy]),
-        enemy_base_shield: None,
-        enemy_outpost_health: Some(game.outpost_hp[enemy]),
-        robot_health: [view.team, view.team.other()]
-            .into_iter()
-            .flat_map(|team| UNIT_NUMBERS.map(|n| health(team, n)))
-            .collect(),
-        total_damage_ally: Some(u32::try_from(game.attack_damage[own]).unwrap_or(u32::MAX)),
-        total_damage_enemy: Some(u32::try_from(game.attack_damage[enemy]).unwrap_or(u32::MAX)),
-    })
-}
-
-/// Current native rules state for the piloted chassis.
-fn own_robot<'a>(view: &View<'a>) -> Option<&'a Robot> {
-    view.field
-        .rmuc_2027
-        .as_ref()?
-        .game
-        .robots
-        .iter()
-        .find(|r| Some(r.id) == view.chassis)
-}
-
-/// Native role and limits; Heavy maps to the compatibility Engineer type.
-pub fn robot_static(view: &View) -> Option<wire::RobotStaticStatus> {
-    let robot = own_robot(view)?;
-    let stats = robot.stats(view.field.rmuc_2027.as_ref()?.game.elapsed_ns());
-    let team = if robot.team == game_team(Team::Red) {
-        Team::Red
-    } else {
-        Team::Blue
-    };
-    Some(wire::RobotStaticStatus {
-        connection_state: Some(1),
-        alive_state: Some(if robot.hp > 0 { 1 } else { 2 }),
-        robot_id: referee_number(view.roster, robot).map(|n| referee_id(team, n)),
-        robot_type: Some(match robot.role {
-            GroundRole::Heavy => 2,
-            GroundRole::Infantry => 3,
-            GroundRole::Sentry => 5,
-        }),
-        level: Some(u32::from(robot.combat.level)),
-        max_health: Some(robot.max_hp),
-        max_heat: Some(stats.heat_limit),
-        heat_cooldown_rate: Some(stats.cooling_per_s as f32),
-        max_power: Some(stats.chassis_power_w),
-    })
-}
-
-/// Native live state. Energy and launch counters unavailable in this authority
-/// remain absent instead of synthesizing measurements.
-pub fn robot_dynamic(view: &View) -> Option<wire::RobotDynamicStatus> {
-    let robot = own_robot(view)?;
-    Some(wire::RobotDynamicStatus {
-        current_health: Some(robot.hp),
-        current_heat: Some(robot.combat.heat_tenths as f32 / 10.0),
-        current_chassis_energy: None,
-        current_experience: Some(
-            u32::try_from(robot.combat.experience_tenths / 10).unwrap_or(u32::MAX),
-        ),
-        total_projectiles_fired: None,
-        remaining_ammo: Some(robot.combat.allowance),
-        is_out_of_combat: Some(
-            robot.out_of_combat(view.field.rmuc_2027.as_ref()?.game.elapsed_ns()),
-        ),
-    })
-}
-
-/// `RobotPosition` for the piloted chassis. Yaw stays absent until the
-/// protocol's "0 = true north" reference is known.
-pub fn robot_position(view: &View) -> Option<wire::RobotPosition> {
-    let chassis = view
-        .field
-        .chassis
-        .iter()
-        .find(|chassis| Some(chassis.id) == view.chassis)?;
-    let [x, y, _] = chassis.pose.translation_m;
-    let (x, y) = to_protocol_frame(x, y);
-    Some(wire::RobotPosition {
-        x: Some(x as f32),
-        y: Some(y as f32),
-    })
+    let robot = game.robots.iter().find(|robot| robot.id == chassis)?;
+    let id = projection::referee_id(robot, infantry_number(view.roster, chassis))?;
+    projection::own_robot(
+        view.field,
+        view.paused,
+        chassis,
+        id,
+        Some(PositionFrame::RMUC_2027),
+    )
+    .ok()
 }
 
 /// `RadarInfoToClient`: opponent then own robots by number.
 pub fn radar(view: &View) -> Option<wire::RadarInfoToClient> {
     let game = &view.field.rmuc_2027.as_ref()?.game;
-    let position = |team: Team, number: u8| {
+    let entry = |team: Team, number: u8| {
+        let id = if team == Team::Blue { 100 } else { 0 } + number;
         let robot = game.robots.iter().find(|robot| {
-            robot.team == game_team(team) && referee_number(view.roster, robot) == Some(number)
+            projection::referee_id(robot, infantry_number(view.roster, robot.id)) == Some(id)
         })?;
         let chassis = view
             .field
             .chassis
             .iter()
             .find(|chassis| chassis.id == robot.id)?;
-        let [x, y, _] = chassis.pose.translation_m;
-        let (x, y) = to_protocol_frame(x, y);
-        let centimetres =
-            |metres: f64| (metres * 100.0).round().clamp(0.0, f64::from(u32::MAX)) as u32;
-        Some((centimetres(x), centimetres(y)))
+        let [x, y, _] = PositionFrame::RMUC_2027
+            .position(chassis.pose.translation_m)
+            .ok()?;
+        let centimetres = |metres: f32| (metres * 100.0).round().max(0.0) as u32;
+        let marked = game.radar.marks[game_team(view.team).index()]
+            .get(&robot.id)
+            .is_some_and(|mark| mark.localized(team == view.team));
+        Some(wire::RadarSingleRobotInfo {
+            target_pos_x: Some(centimetres(x)),
+            target_pos_y: Some(centimetres(y)),
+            is_high_light: Some(match (marked, robot.combat.localization_module_online) {
+                (false, _) => 0,
+                (true, true) => 1,
+                (true, false) => 2,
+            }),
+        })
     };
     let radar_info = [view.team.other(), view.team]
         .into_iter()
-        .flat_map(|team| RADAR_NUMBERS.map(|number| position(team, number)))
-        .map(|position| {
-            let (x, y) = position.unwrap_or((0, 0));
-            wire::RadarSingleRobotInfo {
-                target_pos_x: Some(x),
-                target_pos_y: Some(y),
-            }
+        .flat_map(|team| RADAR_NUMBERS.map(|number| entry(team, number)))
+        .map(|entry| {
+            entry.unwrap_or(wire::RadarSingleRobotInfo {
+                target_pos_x: Some(0),
+                target_pos_y: Some(0),
+                is_high_light: None,
+            })
         })
         .collect();
     Some(wire::RadarInfoToClient { radar_info })
@@ -729,31 +712,46 @@ fn publish(mut link: ResMut<RefereeLink>, session: Res<Session>) {
             warn_once!("referee link cannot publish {topic}: {error:?}");
         }
     };
-    use prost::Message as _;
-    if fast.due(now) {
+    let (fast, status, slow) = (fast.due(now), status.due(now), slow.due(now));
+    let own = (fast || slow).then(|| own_robot(&view)).flatten();
+    if fast {
         send(
             "RobotDynamicStatus",
-            robot_dynamic(&view).map(|m| m.encode_to_vec()),
+            own.as_ref()
+                .map(|own| encode::<wire::RobotDynamicStatus>(own.robot_dynamic.clone())),
         );
     }
-    if status.due(now) {
-        send("GameStatus", game_status(&view).map(|m| m.encode_to_vec()));
+    if status {
+        send(
+            "GameStatus",
+            game_status(&view).map(encode::<wire::GameStatus>),
+        );
     }
-    if slow.due(now) {
+    if slow {
         send(
             "GlobalUnitStatus",
-            global_units(&view).map(|m| m.encode_to_vec()),
+            global_units(&view).map(encode::<wire::GlobalUnitStatus>),
         );
+        if let Some(own) = own {
+            send(
+                "RobotStaticStatus",
+                Some(encode::<wire::RobotStaticStatus>(own.robot_static)),
+            );
+            send(
+                "RobotPosition",
+                own.position.map(encode::<wire::RobotPosition>),
+            );
+        }
         send(
-            "RobotStaticStatus",
-            robot_static(&view).map(|m| m.encode_to_vec()),
+            "RadarInfoToClient",
+            radar(&view).map(encode::<wire::RadarInfoToClient>),
         );
-        send(
-            "RobotPosition",
-            robot_position(&view).map(|m| m.encode_to_vec()),
-        );
-        send("RadarInfoToClient", radar(&view).map(|m| m.encode_to_vec()));
     }
+}
+
+/// Protobuf bytes of a message, by way of its wire type.
+fn encode<W: prost::Message>(message: impl Into<W>) -> Vec<u8> {
+    message.into().encode_to_vec()
 }
 
 #[cfg(test)]
@@ -785,34 +783,46 @@ mod tests {
     }
 
     #[test]
-    fn protocol_frame_puts_the_origin_at_the_red_corner() {
-        assert_eq!(to_protocol_frame(14.0, 7.5), (0.0, 0.0));
-        assert_eq!(to_protocol_frame(-14.0, -7.5), (28.0, 15.0));
-        assert_eq!(to_protocol_frame(0.0, 0.0), (14.0, 7.5));
-    }
-
-    #[test]
     fn own_robot_messages_use_the_roster_number() {
         let (field, roster, [red, _]) = fixture();
-        let view = View {
+        let mut view = View {
             field: &field,
             team: Team::Red,
             chassis: Some(red),
             roster: &roster,
             paused: false,
         };
-        let robot = robot_static(&view).expect("the red pilot has a robot record");
-        assert_eq!(robot.robot_id, Some(3));
-        assert_eq!(robot.robot_type, Some(3));
-        assert!(robot.max_health.is_some_and(|hp| hp > 0));
-        let dynamic = robot_dynamic(&view).expect("the red pilot has rules state");
-        assert_eq!(dynamic.current_health, robot.max_health);
-        assert!(robot_position(&view).is_some());
+        let own = own_robot(&view).expect("the red pilot has a robot record");
+        assert_eq!(own.robot_static.robot_id, Some(3));
+        assert!(own.robot_static.max_health.is_some_and(|hp| hp > 0));
+        assert_eq!(
+            own.robot_dynamic.current_health,
+            own.robot_static.max_health
+        );
+        // Origin at Red's corner, x towards Blue.
+        let [x, y, _] = field
+            .chassis
+            .iter()
+            .find(|chassis| chassis.id == red)
+            .unwrap()
+            .pose
+            .translation_m;
+        let position = own.position.unwrap();
+        assert!((position.x.unwrap() - (14.0 - x) as f32).abs() < 1e-5);
+        assert!((position.y.unwrap() - (7.5 - y) as f32).abs() < 1e-5);
+        view.roster = &[];
+        assert!(own_robot(&view).is_none());
     }
 
     #[test]
     fn unit_and_radar_lists_put_each_side_in_its_slot() {
-        let (field, roster, [_, blue]) = fixture();
+        let (mut field, roster, [red, blue]) = fixture();
+        let game = &mut field.rmuc_2027.as_mut().unwrap().game;
+        game.radar.marks[1].get_mut(&red).unwrap().progress_tenths = 1000;
+        // Own robots are special from 50, opponents from 100.
+        game.radar.marks[1].get_mut(&blue).unwrap().progress_tenths = 500;
+        let index = game.robots.iter().position(|r| r.id == blue).unwrap();
+        game.robots[index].combat.localization_module_online = false;
         let view = View {
             field: &field,
             team: Team::Blue,
@@ -821,24 +831,121 @@ mod tests {
             paused: true,
         };
         let units = global_units(&view).expect("the field has a referee");
-        assert_eq!(units.robot_health.len(), 10);
-        // Own (blue) Infantry 4 is the fourth own slot; red Infantry 3 the
-        // third opponent slot.
-        assert!(units.robot_health[3] > 0);
-        assert!(units.robot_health[7] > 0);
-        assert_eq!(units.robot_health.iter().filter(|hp| **hp > 0).count(), 2);
+        // Own (blue) Infantry 4 is the third own slot; red Infantry 3 the
+        // second opponent slot.
+        let present: Vec<bool> = units.robot_health.iter().map(|hp| *hp > 0).collect();
+        assert_eq!(
+            present,
+            [false, false, true, false, false, true, false, false]
+        );
 
         let radar = radar(&view).expect("the field has a referee");
-        assert_eq!(radar.radar_info.len(), 12);
-        let known: Vec<usize> = (0..12)
-            .filter(|index| radar.radar_info[*index].target_pos_x != Some(0))
-            .collect();
-        assert_eq!(known, [2, 9]); // Red 3 first, then own blue 4.
+        let marks: Vec<_> = radar.radar_info.iter().map(|r| r.is_high_light).collect();
+        // Red 3 first, then own blue 4.
+        assert_eq!(
+            marks,
+            [None, Some(1), None, None, None, None, Some(2), None]
+        );
+        assert!(
+            radar
+                .radar_info
+                .iter()
+                .all(|r| r.is_high_light.is_some() || r.target_pos_x == Some(0))
+        );
 
         let status = game_status(&view).expect("the field has a referee");
         assert_eq!(status.current_stage, Some(0));
         assert_eq!(status.is_paused, Some(true));
         assert_eq!(status.total_rounds, None);
+    }
+
+    /// Top-level field numbers and wire types present in an encoded message.
+    fn encoded_tags(mut bytes: &[u8]) -> Vec<(u32, prost::encoding::WireType)> {
+        let mut tags = vec![];
+        while !bytes.is_empty() {
+            let (tag, wire_type) = prost::encoding::decode_key(&mut bytes).unwrap();
+            prost::encoding::skip_field(wire_type, tag, &mut bytes, Default::default()).unwrap();
+            tags.push((tag, wire_type));
+        }
+        tags
+    }
+
+    #[test]
+    fn wire_tags_and_types_match_the_protocol_descriptors() {
+        use prost::encoding::WireType::{LengthDelimited, ThirtyTwoBit, Varint};
+        fn check(topic: client::Descriptor, bytes: Vec<u8>, expected: &[u32]) {
+            let tags = encoded_tags(&bytes);
+            assert_eq!(
+                tags.iter().map(|t| t.0).collect::<Vec<_>>(),
+                expected,
+                "{}",
+                topic.topic
+            );
+            for (tag, wire_type) in tags {
+                let field = topic.fields.iter().find(|f| f.tag == tag).unwrap();
+                let expected = match field.proto_type.split_once(' ').unwrap() {
+                    ("repeated", _) => LengthDelimited,
+                    (_, "float") => ThirtyTwoBit,
+                    _ => Varint,
+                };
+                assert_eq!(wire_type, expected, "{} {tag}", topic.topic);
+            }
+        }
+        let (field, roster, [red, _]) = fixture();
+        let view = View {
+            field: &field,
+            team: Team::Red,
+            chassis: Some(red),
+            roster: &roster,
+            paused: false,
+        };
+        let own = own_robot(&view).unwrap();
+        let mut status = game_status(&view).unwrap();
+        (status.current_round, status.stage_countdown_sec) = (Some(1), Some(2));
+        status.stage_elapsed_sec = Some(3);
+        check(
+            client::GameStatus::DESCRIPTOR,
+            encode::<wire::GameStatus>(status),
+            &[1, 5, 6, 7, 8, 9, 10],
+        );
+        check(
+            client::GlobalUnitStatus::DESCRIPTOR,
+            encode::<wire::GlobalUnitStatus>(global_units(&view).unwrap()),
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16],
+        );
+        check(
+            client::RobotStaticStatus::DESCRIPTOR,
+            encode::<wire::RobotStaticStatus>(own.robot_static),
+            &[1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13],
+        );
+        check(
+            client::RobotDynamicStatus::DESCRIPTOR,
+            encode::<wire::RobotDynamicStatus>(own.robot_dynamic),
+            &[1, 2, 5, 6, 7, 9, 10, 12, 13],
+        );
+        check(
+            client::RobotPosition::DESCRIPTOR,
+            encode::<wire::RobotPosition>(own.position.unwrap()),
+            &[1, 2],
+        );
+        check(
+            client::RadarInfoToClient::DESCRIPTOR,
+            encode::<wire::RadarInfoToClient>(radar(&view).unwrap()),
+            &[1; 8],
+        );
+        check(
+            client::KeyboardMouseControl::DESCRIPTOR,
+            encode::<wire::KeyboardMouseControl>(wire::KeyboardMouseControl {
+                mouse_x: Some(1),
+                mouse_y: Some(2),
+                mouse_z: Some(3),
+                left_button_down: Some(true),
+                right_button_down: Some(true),
+                keyboard_value: Some(4),
+                mid_button_down: Some(true),
+            }),
+            &[1, 2, 3, 4, 5, 6, 7],
+        );
     }
 
     #[test]
@@ -872,21 +979,5 @@ mod tests {
             Held::of(&wire::KeyboardMouseControl::default()),
             Held::default()
         );
-    }
-
-    #[test]
-    fn messages_round_trip_through_protobuf() {
-        use prost::Message as _;
-        let (field, roster, [red, _]) = fixture();
-        let view = View {
-            field: &field,
-            team: Team::Red,
-            chassis: Some(red),
-            roster: &roster,
-            paused: false,
-        };
-        let units = global_units(&view).unwrap();
-        let decoded = wire::GlobalUnitStatus::decode(units.encode_to_vec().as_slice()).unwrap();
-        assert_eq!(decoded, units);
     }
 }

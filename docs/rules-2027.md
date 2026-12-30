@@ -919,7 +919,8 @@ opponent's difficulty is higher than one's own, their accurate marks cannot
 cause vulnerability or build double-vulnerability progress. UC Appendix 1
 (p.139) publishes the signal: 2-GFSK at 433.200 MHz, with interference levels 1–3
 at 432.700, 432.900 and 433.100 MHz. The simulator does not model the waveform.
-Exact packets are defined by the separate 2027 communication protocol.
+The 2027 communication protocol V1.0.0 defines the packets; see
+[referee link](referee-link.md).
 
 The native engine now implements the marking/history, interruption,
 vulnerability, union opportunity timers and interference handicap above.
@@ -1048,8 +1049,8 @@ Armor is especially consequential for rendering and scoring:
   appearance without defining a new damage multiplier.
 
 ROB §2.1.7 specifies UDP video and MQTT + Protobuf match data for custom
-terminals. These transport names do not establish compatibility of existing
-2026 message schemas with the unavailable 2027 communication protocol.
+terminals. The 2027 communication protocol V1.0.0 defines their messages; see
+[referee link](referee-link.md).
 ROB S5–S8 distinguishes hardware supercapacitors (2,000 J nominal, 2,200 J
 measured maximum) from the 60 J referee buffer. Physical inspection limits are
 not interchangeable with the drivetrain's assumed shared power budget.
@@ -1071,7 +1072,7 @@ not interchangeable with the drivetrain's assumed shared power budget.
 | Fortress example conflict | UC p.104 example says 75% vulnerability; §5.6.4.9 says 100% | V1.1.0 keeps the conflict; the runtime uses the clause's 100% |
 | Healing and logistics | UC §§5.3.1, 5.6.1 | Adopted in the native lifecycle: apply logistics once to outpost healing, fixed-point 10 Hz healing, continuous respawn progress. Other buff stacking remains pending |
 | Time and event ordering | UC Table 2-1, countdown-based income tables | Specify tick boundary, settlement order, capture/death/purchase ties; keep 128 Hz world time |
-| Radar information-wave details | UC Appendix 1 | Waveform not modelled; clarify difficulty ceiling/key failures |
+| Radar information-wave details | UC Appendix 1 | Waveform not modelled; clarify difficulty ceiling/key failures. Packets are in the [2027 communication protocol](referee-link.md) |
 | UL full-HP tiebreak | UL §4.4 includes first damage and full-HP launch comparisons | Adopted simulator policy: the specific full-HP branch takes precedence after lifesteal; official clarification remains pending |
 | UL lifesteal rounding/cap | UL §4.3.1 gives 50% but not all settlement cases | Specify overkill basis, rounding, HP cap and simultaneous lethal hits |
 
