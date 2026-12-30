@@ -86,6 +86,8 @@ impl CarrierSynchronized {
                 partial: Default::default(),
                 waiting: Default::default(),
                 inertial: Vec::new(),
+                gimbal: Vec::new(),
+                last_gimbal: None,
                 discontinuities: 0,
             },
             last_identity: None,

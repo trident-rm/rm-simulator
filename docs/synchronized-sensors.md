@@ -72,6 +72,10 @@ must buffer by acquisition timestamp. Configure IMU subscription depth at least
 - Orientation is unavailable: `orientation_covariance[0] = -1`. No perfect
   chassis attitude is substituted. Zero remaining covariance matrices mean
   unknown uncertainty, not zero error.
+- `--imu-unit g`, `--reliable`, `--stamp-offset-ns` and `--joint-topic` adapt the ROS
+  output to other consumers, see the [bridge](../integrations/ros2/README.md#message-and-clock-contract).
+- Each bundle also has `gimbal`: the yaw encoder, its rate and the gimbal's arena
+  heading, once for each physics step in `(start,end]` and without noise.
 - Neither odometry nor TF is published. Supply configured static mounting
   transforms and an external estimator separately. Measured output includes no
   robot world pose or per-point pose truth.
@@ -133,8 +137,8 @@ See [sensor transport telemetry](sensor-transport-telemetry.md) for stage timing
 separate loss counters and a repeatable profiling script. Host durations never
 replace simulation stamps; normal attachments retain their existing payloads.
 
-At most four attachments exist. Each has four queued capture brackets and two
-queued output bundles. The host uses nonblocking sends; an overloaded acquisition
+At most four attachments exist. Each has four queued capture brackets and four
+queued output bundles, of which one poll returns at most two. The host uses nonblocking sends; an overloaded acquisition
 worker drops capture intervals, and an overloaded consumer drops output bundles.
 Capture and output losses are counted as intervals of their respective sizes,
 not converted into an invented missing-point count. Packet sequence numbers and

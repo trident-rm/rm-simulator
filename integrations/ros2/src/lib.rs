@@ -51,6 +51,83 @@ impl RosTime {
         })
     }
 }
+/// Unit of published linear acceleration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ros2", derive(clap::ValueEnum))]
+pub enum ImuUnit {
+    /// m/s², the `sensor_msgs/Imu` convention.
+    #[default]
+    Si,
+    /// Standard gravities (9.80665 m/s²), as the real Livox driver publishes.
+    G,
+}
+impl ImuUnit {
+    /// Convert one specific-force vector from m/s².
+    ///
+    /// ```
+    /// use rm_sim_ros2::ImuUnit;
+    /// assert_eq!(ImuUnit::G.convert([0., 0., 9.80665]), [0., 0., 1.]);
+    /// assert_eq!(ImuUnit::Si.convert([0., 0., 9.81]), [0., 0., 9.81]);
+    /// ```
+    pub fn convert(self, force_m_s2: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::Si => force_m_s2,
+            Self::G => force_m_s2.map(|v| v / 9.80665),
+        }
+    }
+}
+/// How far the simulation may fall behind its constant wall offset, ns. Consumers
+/// that compare stamps with their own clock (nav-2027 allows 300 ms) need the rest.
+pub const MAX_CLOCK_ERROR_NS: u64 = 100_000_000;
+/// How long the error may last. The host catches up on shorter stalls.
+pub const CLOCK_ERROR_PATIENCE_NS: u64 = 1_000_000_000;
+
+/// Constant offset from simulation time to published stamps, with a watch on it.
+///
+/// Zero offset publishes simulation time. Otherwise stamps are wall time, for
+/// consumers without `use_sim_time`. The host discards real-time backlog above
+/// 250 ms, so a constant offset can become wrong for good; [`Self::check`] notices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StampClock {
+    offset_ns: u64,
+    wrong_since_ns: Option<u64>,
+}
+impl StampClock {
+    /// Published stamp minus simulation time, nanoseconds.
+    pub fn new(offset_ns: u64) -> Self {
+        Self {
+            offset_ns,
+            wrong_since_ns: None,
+        }
+    }
+    /// Published stamp of one simulation time.
+    pub fn stamp_ns(&self, sim_ns: u64) -> Result<u64, &'static str> {
+        sim_ns
+            .checked_add(self.offset_ns)
+            .ok_or("stamp exceeds uint64 nanoseconds")
+    }
+    /// Compare the host's current simulation time with the wall clock. Fails
+    /// once they have disagreed by [`MAX_CLOCK_ERROR_NS`] for [`CLOCK_ERROR_PATIENCE_NS`].
+    /// Always succeeds without an offset.
+    pub fn check(&mut self, sim_ns: u64, wall_ns: u64) -> Result<(), String> {
+        if self.offset_ns == 0 {
+            return Ok(());
+        }
+        let expected = self.stamp_ns(sim_ns)?;
+        if wall_ns.abs_diff(expected) <= MAX_CLOCK_ERROR_NS {
+            self.wrong_since_ns = None;
+            return Ok(());
+        }
+        let since = *self.wrong_since_ns.get_or_insert(wall_ns);
+        if wall_ns.saturating_sub(since) < CLOCK_ERROR_PATIENCE_NS {
+            return Ok(());
+        }
+        Err(format!(
+            "simulation time is {:.0} ms from its wall offset: the match was paused, or the host is slower than real time; restart the bridge",
+            (i128::from(wall_ns) - i128::from(expected)) as f64 * 1e-6
+        ))
+    }
+}
 /// Driver 2 point payload, using the upstream field units and names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LivoxPoint {
@@ -76,13 +153,20 @@ pub struct LivoxPacket {
     pub config: LivoxConfig,
     /// Header stamp, equal to `timebase` expressed as ROS time.
     pub stamp: RosTime,
-    /// First emission's absolute simulation time, nanoseconds, even when it missed.
+    /// First emission's absolute time, nanoseconds, even when it missed. Simulation
+    /// time, unless [`Self::with_clock`] moved it.
     pub timebase_ns: u64,
     /// Valid measured returns only, in original time order. Misses are omitted;
     /// offsets retain their actual timing rather than being renumbered.
     pub points: Vec<LivoxPoint>,
 }
 impl LivoxPacket {
+    /// Move the stamp and timebase to the published clock; offsets stay as they are.
+    pub fn with_clock(mut self, clock: &StampClock) -> Result<Self, &'static str> {
+        self.timebase_ns = clock.stamp_ns(self.timebase_ns)?;
+        self.stamp = RosTime::from_ns(self.timebase_ns)?;
+        Ok(self)
+    }
     /// Convert a nonempty acquisition to CustomMsg fields. All-miss acquisitions
     /// remain valid empty point packets with a timestamp; zero-emission frames
     /// are errors because they have no acquisition time. Reject malformed points,
@@ -144,6 +228,28 @@ impl LivoxPacket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wall_stamps_shift_and_a_lasting_clock_error_fails() {
+        const MS: u64 = 1_000_000;
+        let offset = 1_800_000_000_000_000_000;
+        let mut clock = StampClock::new(offset);
+        assert_eq!(clock.stamp_ns(5).unwrap(), offset + 5);
+        assert!(StampClock::new(u64::MAX).stamp_ns(1).is_err());
+        // Nominal polling delay, then a stall that the host catches up on.
+        clock.check(1_000 * MS, offset + 1_020 * MS).unwrap();
+        clock.check(1_000 * MS, offset + 1_240 * MS).unwrap();
+        clock.check(1_900 * MS, offset + 1_910 * MS).unwrap();
+        // 200 ms of discarded backlog never come back.
+        clock.check(2_000 * MS, offset + 2_200 * MS).unwrap();
+        clock.check(2_900 * MS, offset + 3_100 * MS).unwrap();
+        assert!(clock.check(3_000 * MS, offset + 3_200 * MS).is_err());
+        // Simulation stamps make no claim about wall time.
+        let mut sim = StampClock::default();
+        assert_eq!(sim.stamp_ns(7).unwrap(), 7);
+        for wall in [0, offset, u64::MAX] {
+            sim.check(0, wall).unwrap();
+        }
+    }
     use rm_sim_physics::sensors::rolling::TimedReturn;
     fn hit(index: u64, time: u64) -> TimedReturn {
         TimedReturn {
@@ -177,6 +283,16 @@ mod tests {
         .unwrap();
         assert!(empty.points.is_empty());
         assert!(LivoxPacket::from_scan(&RollingFrame::default(), &LivoxConfig::default()).is_err());
+        let moved = p.clone().with_clock(&StampClock::new(500)).unwrap();
+        assert_eq!(moved.timebase_ns, 1_000_000_500);
+        assert_eq!(
+            moved.stamp,
+            RosTime {
+                sec: 1,
+                nanosec: 500
+            }
+        );
+        assert_eq!(moved.points, p.points);
     }
     #[test]
     fn malformed_data_and_timestamp_overflows_fail() {

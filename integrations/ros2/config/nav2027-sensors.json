@@ -1,0 +1,13 @@
+{
+  "carrier": "Gimbal",
+  "lidar_mount": {"translation_m": [0.08, 0.11129, 0.12888], "rotation_wxyz": [0, 1, 0, 0]},
+  "imu_mount": {"translation_m": [0.091, 0.088, 0.173], "rotation_wxyz": [0, 1, 0, 0]},
+  "lidar_period_ns": 25000000,
+  "imu_period_ns": 5000000,
+  "range_sigma_m": 0.015,
+  "imu_effects": {
+    "seed": 11,
+    "gyro_noise_density_rad_s_sqrt_hz": 0.00028,
+    "accel_noise_density_m_s2_sqrt_hz": 0.0035
+  }
+}

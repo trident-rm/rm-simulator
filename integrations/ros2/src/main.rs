@@ -10,7 +10,7 @@ use rm_sim_physics::sensors::{
     mid360::Mid360Pattern,
     rolling::{MountedLidar, RangeEffects, RollingFrame},
 };
-use rm_sim_ros2::{LivoxConfig, LivoxPacket, publisher::LivoxPublisher};
+use rm_sim_ros2::{ImuUnit, LivoxConfig, LivoxPacket, publisher::LivoxPublisher};
 use rm_sim_world::{
     ChassisCommand, ChassisConfig, ChassisPlacement, Field, FieldConfig, Pose, RobotKind, Team,
 };
@@ -42,8 +42,30 @@ struct Args {
     frame_id: String,
     #[arg(long, default_value_t = 0)]
     lidar_id: u8,
-    #[arg(long,default_value_t=20,value_parser=clap::value_parser!(u32).range(1..=36000))]
+    /// Packets to publish. With --host, 0 publishes until interrupted.
+    #[arg(long,default_value_t=20,value_parser=clap::value_parser!(u32).range(0..=36000))]
     frames: u32,
+    /// Publish live LiDAR and IMU reliable instead of best effort.
+    #[arg(long, requires = "host")]
+    reliable: bool,
+    /// Acceleration unit of the live IMU: m/s², or g as the real Livox driver.
+    #[arg(long, value_enum, default_value = "si", requires = "host")]
+    imu_unit: ImuUnit,
+    /// Add this to every live simulation stamp, for consumers on wall time: wall
+    /// minus simulation nanoseconds. The bridge exits when it stops being true.
+    #[arg(
+        long,
+        default_value_t = 0,
+        requires = "host",
+        conflicts_with = "publish_clock"
+    )]
+    stamp_offset_ns: u64,
+    /// Publish the gimbal's yaw encoder here as sensor_msgs/JointState, and its
+    /// heading on --heading-topic.
+    #[arg(long, requires = "host")]
+    joint_topic: Option<String>,
+    #[arg(long, default_value = "/gimbal/heading", requires = "joint_topic")]
+    heading_topic: String,
     #[arg(long,default_value_t=10,value_parser=clap::value_parser!(u32).range(1..=100))]
     rate_hz: u32,
     #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=1001))]
@@ -72,6 +94,7 @@ fn main() -> Result<()> {
     if let Some(address) = args.host {
         return live::run(&args, address);
     }
+    ensure!(args.frames > 0, "endless publishing needs --host");
     ensure!(
         1_000_000_000u64.is_multiple_of(u64::from(args.rate_hz)),
         "frame rate must divide one billion nanoseconds exactly"

@@ -20,6 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Completed bundles kept for a consumer that is late. At 40 Hz four of them last 100 ms,
+/// and one HTTP poll with JSON decoding was measured to take up to 56 ms.
+const OUTPUT_BUNDLES: usize = 4;
+
 /// Host loss counters. Units differ: capture brackets, ingest calls and full bundles.
 /// Counters are sampled once per poll; concurrent increments may arrive next time.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -175,7 +179,7 @@ impl Service {
         let mut processor = Synchronized::new(config, field.time_ns()).map_err(str::to_owned)?;
         let before = capture(field, config).map_err(str::to_owned)?;
         let (tx, rx) = mpsc::sync_channel::<Input>(4);
-        let (output, received) = mpsc::sync_channel(2);
+        let (output, received) = mpsc::sync_channel(OUTPUT_BUNDLES);
         let drops = Arc::new(LossCounters::default());
         let count = drops.clone();
         thread::Builder::new()
@@ -482,6 +486,18 @@ mod tests {
         assert_eq!(batch.frames.len(), 2);
         assert!(batch.dropped_intervals > 0);
         assert_eq!(batch.time_ns, 238 * rm_sim_world::tick_ns());
+        // Everything up to the full queue arrives without a gap, over several polls.
+        let mut sequences: Vec<_> = batch.frames.iter().map(|f| f.sequence).collect();
+        sequences.extend(
+            service
+                .poll(&mut field, id)
+                .unwrap()
+                .frames
+                .iter()
+                .map(|f| f.sequence),
+        );
+        assert_eq!(sequences.len(), OUTPUT_BUNDLES);
+        assert!(sequences.windows(2).all(|pair| pair[1] == pair[0] + 1));
     }
     #[test]
     fn profiling_keeps_measured_values_identical_to_plain_acquisition() {
@@ -540,6 +556,7 @@ mod tests {
             end_ns: 1_100_000_123,
             lidar: Default::default(),
             imu: vec![],
+            gimbal: vec![],
             discontinuities: 2,
         };
         let (send, receive) = mpsc::sync_channel(2);

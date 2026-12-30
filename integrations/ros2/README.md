@@ -103,6 +103,15 @@ for the full probe reference. `--wait-for-subscriber-ms` bounds startup discover
 - Live-host mode publishes measured `sensor_msgs/Imu` in rad/s and m/s², with
   unavailable orientation; the standalone probe remains LiDAR-only. No odometry
   or TF is published. The existing Sentry controller remains a ground-truth baseline.
+- Live-host options for consumers with other conventions, all off by default:
+
+  | Option | Effect |
+  |---|---|
+  | `--reliable` | LiDAR and IMU are reliable instead of best-effort |
+  | `--imu-unit g` | Acceleration in g (9.80665 m/s²), as the real Livox driver |
+  | `--stamp-offset-ns N` | Adds N to every stamp, for consumers on wall time. The bridge exits when simulation time stays over 100 ms from it for 1 s |
+  | `--joint-topic T` | Yaw encoder as `sensor_msgs/JointState`, joint `gimbal_yaw`, and the gimbal's arena heading on `--heading-topic` |
+  | `--frames 0` | Publishes until interrupted |
 
 The upstream [message definitions](https://github.com/Livox-SDK/livox_ros_driver2/tree/21445540f0d100dc86a7e6df312dd70bbdb4afdf/msg)
 are copied into the interface-only package, with its MIT notice. Only trailing
@@ -186,6 +195,61 @@ adapter's policy records this maintenance exception; core policy is unchanged.
 Revisit it when rclrs replaces async-std. Dependencies remain unmodified and
 permissively licensed.
 
+## Drive a Sentry with nav-2027
+
+`launch/nav2027.launch.py` runs the real nav-2027 nodes on a Sentry of a running
+RMUC 2027 host: TriLIO with the field's prior map, `chassis_odometry`,
+`place_finder` and `nav_planner`. The bridges replace only the Livox driver and the
+gimbal board. Nav gets the LiDAR, its IMU and the yaw encoder, and no true pose.
+
+Build nav-2027, its TriLIO and its `arenas/rmuc2027` (with `prior.tlmap`) first, and
+the bridge with `pixi run build`. Then, with a host on port 7780 and Sentry 0:
+
+```sh
+scripts/with-nav.sh /path/to/nav-2027 ros2 launch launch/nav2027.launch.py robot:=0
+```
+
+`with-nav.sh` enters that checkout's Pixi environment without changing it, with
+Cyclone DDS on loopback. Set `ROS_DOMAIN_ID` when a real robot is near.
+
+- **Before the launch:** spawn the Sentry in its Starting Zone, turn off
+  `SetSentryAutoAim`, and send one `Chassis` command with `aim_pitch_rad` 0 and
+  the wanted `aim_yaw_rad`. Keep the robot still until TriLIO tracks. A `Chassis`
+  command later takes the control away from nav.
+- **Map frame:** nav's map is the arena frame for blue. For red it is turned by
+  half a turn, so send `/goal_pose` with x and y negated.
+- **Frames of `/cmd_vel`:** nav's `base_link` points where the gimbal does, not the
+  chassis. `control.py --mode gimbal` turns each velocity, as the board does.
+- **Clocks:** nav runs on wall time. The launch file measures one offset from
+  simulation time and gives it to both bridges. Pausing the match, or a host
+  slower than real time, makes it wrong. Then the sensor bridge exits with an
+  error, which ends the launch. Start it again.
+- **Silence:** the host brakes 250 ms after the stamp of the last `/cmd_vel`. The
+  control bridge does not take the control back afterwards: it logs an error, and the
+  Sentry stands until the next launch.
+- **Standing on a slope:** the simulated tyres have no static friction. On the arena
+  floor, which leans 2.2 degrees, a Sentry with a zero command slides 15 mm/s. Nav
+  holds its place for some seconds after it arrived, and then lets it slide.
+
+`config/nav2027-sensors.json` has nav's mounting of the MID360, for the turret
+0.349 m above the ground of the default omni Sentry, and 40 Hz packets. Change its
+heights for another chassis. The sensor carrier is the whole turret, so
+**it pitches with the barrel, and the real one does not: keep the pitch at zero.**
+The turret is also level on a slope, where the real one leans with the chassis.
+
+`scripts/nav2027_drive.py` is the acceptance test. It starts its own headless match,
+sends three goals on flat ground, silences the planner during a fourth drive, and
+judges everything by the host's truth. A goal counts when the robot stood still for
+0.5 s within 3 s of `/nav/arrived`, because nav still corrects its place after that:
+
+```sh
+nix develop -c cargo build --release -p rm-sim-server --bin rm-sim-server --locked  # from the repository root
+scripts/with-nav.sh /path/to/nav-2027 python scripts/nav2027_drive.py
+scripts/with-nav.sh /path/to/nav-2027 python scripts/nav2027_drive.py --gimbal-deg 90
+```
+
+It needs a quiet machine, because nav and the host both follow the wall clock.
+
 ## Control a robot in an existing game
 
 The `control` task subscribes to `geometry_msgs/msg/TwistStamped` and forwards
@@ -223,6 +287,7 @@ Do not run the separate bare-world probe as a clock source for the live game.
 |---|---|---|
 | `body` | `base_link` | Linear x/y are body forward/left m/s; angular z is CCW rad/s. |
 | `world` | `map` | Linear x/y are arena-frame m/s; angular z is CCW rad/s. |
+| `gimbal` | `base_link`, x along the gimbal | Linear x/y are m/s in the gimbal's heading. Turned into the arena with the heading at the stamp, from the sensor bridge's `/gimbal/heading`. |
 | `heading` (default) | `map` | Nonzero linear x/y gives world heading and its magnitude gives m/s. Host turns toward it; angular z must be zero. A zero vector stops. |
 
 `--frame-id` overrides the expected frame name; it does not transform frames.
@@ -328,4 +393,5 @@ shutdown ordering run in the core Python suite:
 
 ```sh
 python3 -m unittest discover -s scripts/tests -p test_control_io.py
+python3 -m unittest discover -s scripts/tests -p test_gimbal_frame.py
 ```

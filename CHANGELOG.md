@@ -25,6 +25,11 @@
   results, and custom clients need the 2027 message definitions. See
   [docs/referee-link.md](docs/referee-link.md).
 
+- Let the real nav-2027 stack drive a Sentry in a live match through the optional
+  ROS 2 bridge, with one launch file and a live acceptance test. Add gimbal yaw
+  to synchronized sensor bundles, and bridge options for reliable delivery,
+  acceleration in g, wall-clock stamps and gimbal-frame velocity commands.
+
 - Align RMUC 2027 Outpost visuals and collisions with each tower's rotor and
   scoring faces with `scripts/update-outposts.py`.
 

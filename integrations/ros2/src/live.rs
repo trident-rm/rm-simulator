@@ -5,14 +5,14 @@ use anyhow::{Result, ensure};
 use rclrs::CreateBasicExecutor;
 use rm_sim_physics::sensors::synchronized::{Config, Frame};
 use rm_sim_ros2::{
-    LivoxConfig, LivoxPacket,
-    publisher::{ImuPublisher, LivoxPublisher},
+    LivoxConfig, LivoxPacket, StampClock,
+    publisher::{GimbalPublisher, ImuPublisher, LivoxPublisher},
 };
 use serde::Deserialize;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 #[derive(Deserialize)]
 struct Poll {
@@ -78,8 +78,20 @@ pub(super) fn run(args: &super::Args, address: SocketAddr) -> Result<()> {
     let context = rclrs::Context::default_from_env()?;
     let executor = context.create_basic_executor();
     let node = executor.create_node("rm_live_sensors")?;
-    let lidar = LivoxPublisher::new(&node, &args.topic)?;
-    let imu = ImuPublisher::new(&node, &args.imu_topic, &args.imu_frame_id)?;
+    let lidar = LivoxPublisher::with_reliability(&node, &args.topic, args.reliable)?;
+    let imu = ImuPublisher::with_options(
+        &node,
+        &args.imu_topic,
+        &args.imu_frame_id,
+        args.reliable,
+        args.imu_unit,
+    )?;
+    let gimbal = args
+        .joint_topic
+        .as_ref()
+        .map(|topic| GimbalPublisher::new(&node, topic, &args.heading_topic))
+        .transpose()?;
+    let mut clock = StampClock::new(args.stamp_offset_ns);
     let begin = Instant::now();
     while (lidar.subscription_count()? == 0 || imu.subscription_count()? == 0)
         && begin.elapsed() < Duration::from_millis(args.wait_for_subscriber_ms)
@@ -103,12 +115,17 @@ pub(super) fn run(args: &super::Args, address: SocketAddr) -> Result<()> {
             lidar_id: args.lidar_id,
             ..Default::default()
         };
-        while sent < args.frames {
+        while args.frames == 0 || sent < args.frames {
             let batch: Poll = serde_json::from_value(post(address, "/api/sensors/poll", &id)?)?;
+            let wall = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+            clock
+                .check(batch.time_ns, u64::try_from(wall.as_nanos())?)
+                .map_err(anyhow::Error::msg)?;
             if batch.dropped_intervals != drops {
                 eprintln!("Sensor dropped intervals: {}", batch.dropped_intervals);
                 drops = batch.dropped_intervals;
             }
+            let idle = batch.frames.is_empty();
             for frame in batch.frames {
                 if let Some(last) = previous
                     && frame.sequence != last + 1
@@ -118,20 +135,30 @@ pub(super) fn run(args: &super::Args, address: SocketAddr) -> Result<()> {
                 previous = Some(frame.sequence);
                 // Send measured IMU up to the completed scan's end before that scan.
                 for sample in &frame.imu {
-                    imu.publish(sample)?;
+                    imu.publish(sample, &clock)?;
+                }
+                if let Some(gimbal) = &gimbal {
+                    for sample in &frame.gimbal {
+                        gimbal.publish(sample, &clock)?;
+                    }
                 }
                 lidar.publish(
-                    &LivoxPacket::from_scan(&frame.lidar, &livox).map_err(anyhow::Error::msg)?,
+                    &LivoxPacket::from_scan(&frame.lidar, &livox)
+                        .and_then(|packet| packet.with_clock(&clock))
+                        .map_err(anyhow::Error::msg)?,
                 )?;
-                sent += 1;
-                if sent == args.frames {
+                sent = sent.wrapping_add(1);
+                if args.frames != 0 && sent == args.frames {
                     break;
                 }
             }
             if args.publish_clock {
                 lidar.publish_clock(batch.time_ns)?;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            // The host keeps only a few packets, so ask again at once after a full reply.
+            if idle {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         println!("Published {sent} synchronized live LiDAR/IMU packets; {drops} dropped intervals");
         std::thread::sleep(Duration::from_millis(100));

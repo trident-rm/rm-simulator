@@ -6,7 +6,11 @@ use super::{
     mid360::Mid360Pattern,
     rolling::{MountedLidar, RangeEffects, RollingFrame, SceneCapture},
 };
-use crate::Pose;
+use crate::{
+    Pose,
+    projectile::{pose, pose_is_valid},
+};
+use rapier3d_f64::prelude::Vector;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -64,6 +68,20 @@ impl Default for Config {
         }
     }
 }
+/// What the gimbal's own electronics report at the end of one physics step,
+/// without noise: the yaw encoder and the heading of the gimbal board's IMU.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GimbalSample {
+    /// Sample time, simulation nanoseconds.
+    pub time_ns: u64,
+    /// Gimbal yaw relative to the chassis, counterclockwise radians in ±π.
+    pub yaw_rad: f64,
+    /// Mean rate of that relative yaw over the preceding step, rad/s.
+    pub yaw_rate_rad_s: f64,
+    /// Heading of the gimbal in the arena, counterclockwise radians in ±π.
+    /// For a stand-in of the gimbal board, not an estimator input.
+    pub heading_rad: f64,
+}
 /// Measured output only. Acquisition times share the caller's simulation clock.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
@@ -77,6 +95,10 @@ pub struct Frame {
     pub lidar: RollingFrame,
     /// Completed SI inertial measurements in (start_ns, end_ns], without orientation truth.
     pub imu: Vec<ImuSample>,
+    /// Gimbal readings in (start_ns, end_ns], one for each physics step.
+    /// Empty for generic carriers, which have no gimbal.
+    #[serde(default)]
+    pub gimbal: Vec<GimbalSample>,
     /// Cumulative input continuity failures; affected partial packets are discarded.
     pub discontinuities: u64,
 }
@@ -119,6 +141,8 @@ pub struct Synchronized {
     partial: RollingFrame,
     waiting: VecDeque<Frame>,
     inertial: Vec<ImuSample>,
+    gimbal: Vec<GimbalSample>,
+    last_gimbal: Option<(u64, f64)>,
     discontinuities: u64,
 }
 impl Synchronized {
@@ -168,6 +192,8 @@ impl Synchronized {
             partial: Default::default(),
             waiting: Default::default(),
             inertial: Vec::new(),
+            gimbal: Vec::new(),
+            last_gimbal: None,
             discontinuities: 0,
         })
     }
@@ -176,6 +202,8 @@ impl Synchronized {
         self.partial.points.clear();
         self.waiting.clear();
         self.inertial.clear();
+        self.gimbal.clear();
+        self.last_gimbal = None;
         self.imu.restart();
         // Resume only at the next complete packet interval, retaining the epoch/phase.
         let relative = time_ns
@@ -208,7 +236,34 @@ impl Synchronized {
             return Err("generic synchronized sensors require stamped carrier inputs");
         };
         imu.ingest(trace, &mut self.inertial)?;
+        let robot = imu.config().robot;
+        if let Some(sample) = trace.iter().rfind(|s| s.robot == robot) {
+            self.read_gimbal(sample)?;
+        }
         self.acquire(before, after, out)
+    }
+    /// Read the yaw encoder; the first sample after a restart only starts the rate.
+    fn read_gimbal(&mut self, sample: &CarrierSample) -> Result<(), &'static str> {
+        if !pose_is_valid(sample.chassis) || !pose_is_valid(sample.gimbal) {
+            return Err("invalid gimbal carrier sample");
+        }
+        let barrel = pose(sample.gimbal).rotation * Vector::X;
+        let local = pose(sample.chassis).rotation.inverse() * barrel;
+        let yaw_rad = local.y.atan2(local.x);
+        let last = self.last_gimbal.replace((sample.time_ns, yaw_rad));
+        if let Some((time_ns, previous)) = last
+            && sample.time_ns > time_ns
+        {
+            let turn = yaw_rad - previous;
+            self.gimbal.push(GimbalSample {
+                time_ns: sample.time_ns,
+                yaw_rad,
+                yaw_rate_rad_s: turn.sin().atan2(turn.cos())
+                    / ((sample.time_ns - time_ns) as f64 * 1e-9),
+                heading_rad: barrel.y.atan2(barrel.x),
+            });
+        }
+        Ok(())
     }
     fn begin(&mut self, before: &SceneCapture, after: &SceneCapture) -> Result<(), &'static str> {
         let start = before.time_ns();
@@ -251,6 +306,7 @@ impl Synchronized {
                     end_ns: self.boundary,
                     lidar: std::mem::take(&mut self.partial),
                     imu: Vec::new(),
+                    gimbal: Vec::new(),
                     discontinuities: self.discontinuities,
                 });
                 self.boundary = self
@@ -271,6 +327,14 @@ impl Synchronized {
                 .partition_point(|sample| sample.time_ns <= frame.end_ns);
             frame.imu = self
                 .inertial
+                .drain(..split)
+                .filter(|sample| sample.time_ns > frame.start_ns)
+                .collect();
+            let split = self
+                .gimbal
+                .partition_point(|sample| sample.time_ns <= frame.end_ns);
+            frame.gimbal = self
+                .gimbal
                 .drain(..split)
                 .filter(|sample| sample.time_ns > frame.start_ns)
                 .collect();
@@ -423,6 +487,75 @@ mod tests {
             );
             assert_eq!(frame.imu.len(), 20);
         }
+    }
+    #[test]
+    fn gimbal_yaw_is_relative_to_the_chassis_with_rate_and_heading() {
+        let mut world = WorldPhysics::new(&[], 0.);
+        let chassis_yaw = 0.5;
+        let robot = world
+            .add_chassis(
+                Team::Red,
+                ChassisConfig::default(),
+                Pose::yawed([0., 0., 0.4], chassis_yaw),
+            )
+            .unwrap();
+        world.set_carrier_trace(true);
+        let mut sensor = Synchronized::new(
+            Config {
+                robot,
+                carrier: CarrierFrame::Gimbal,
+                stride: 31,
+                lidar_period_ns: 25_000_000,
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        let mut before = world.lidar_scene_capture(robot, 0).unwrap();
+        let (mut out, mut trace) = (Vec::new(), Vec::new());
+        for tick in 0..256 {
+            // Turn slowly enough for the gimbal motor to follow, across ±π.
+            let aim = 2.5 + tick as f64 * tick_ns() as f64 * 1e-9;
+            world
+                .command_chassis(
+                    robot,
+                    crate::chassis::ChassisCommand {
+                        aim_yaw_rad: aim.sin().atan2(aim.cos()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            world
+                .step(tick * tick_ns(), &TargetFrames::new(vec![]))
+                .unwrap();
+            let after = world
+                .lidar_scene_capture(robot, (tick + 1) * tick_ns())
+                .unwrap();
+            trace.clear();
+            world.drain_carrier_trace(&mut trace);
+            sensor.ingest(&before, &after, &trace, &mut out).unwrap();
+            before = after;
+        }
+        let samples: Vec<_> = out.iter().flat_map(|f| &f.gimbal).copied().collect();
+        assert!(out.iter().all(|f| {
+            f.gimbal
+                .iter()
+                .all(|s| s.time_ns > f.start_ns && s.time_ns <= f.end_ns)
+        }));
+        // One reading for each step, with none lost at packet boundaries.
+        assert!(
+            samples
+                .windows(2)
+                .all(|w| w[1].time_ns - w[0].time_ns == tick_ns())
+        );
+        let settled = &samples[samples.len() / 2..];
+        for sample in settled {
+            let turn = sample.heading_rad - sample.yaw_rad - chassis_yaw;
+            assert!(turn.sin().atan2(turn.cos()).abs() < 0.05, "{sample:?}");
+            assert!((sample.yaw_rate_rad_s - 1.).abs() < 0.2, "{sample:?}");
+        }
+        // The encoder went from +π to -π meanwhile, without a jump in the rate.
+        assert!(settled.windows(2).any(|w| w[1].yaw_rad < w[0].yaw_rad));
     }
     #[test]
     fn rejects_unbounded_or_misaligned_schedules() {

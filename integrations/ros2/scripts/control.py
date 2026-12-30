@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 from control_io import ClockWorker, CommandWorker
+from gimbal_frame import GimbalFrame
 
 
 def motion(mode, x, y, yaw_rate):
@@ -30,6 +31,11 @@ def motion(mode, x, y, yaw_rate):
         }
     kind = "BodyVelocity" if mode == "body" else "WorldVelocity"
     return {kind: {"velocity_m_s": [x, y], "yaw_rate_rad_s": yaw_rate}}
+
+
+def stamp_ns(msg):
+    """A stamped message's time in nanoseconds."""
+    return msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
 
 
 def request(base, path, payload=None):
@@ -58,7 +64,18 @@ def main():
         help="Must exceed previous lease for this chassis",
     )
     parser.add_argument(
-        "--mode", choices=["body", "world", "heading"], default="heading"
+        "--mode", choices=["body", "world", "heading", "gimbal"], default="heading"
+    )
+    parser.add_argument(
+        "--heading-topic",
+        default="/gimbal/heading",
+        help="Gimbal mode: the sensor bridge's gimbal headings",
+    )
+    parser.add_argument(
+        "--stamp-offset-ns",
+        type=int,
+        default=0,
+        help="Gimbal mode: published stamps minus simulation time, as in the sensor bridge",
     )
     parser.add_argument("--topic", default="/sentry/cmd_vel")
     parser.add_argument(
@@ -74,10 +91,12 @@ def main():
         parser.error(
             "chassis must be nonnegative and lease-id must be a nonzero uint64"
         )
-    frame_id = args.frame_id or ("base_link" if args.mode == "body" else "map")
+    if args.mode == "gimbal" and args.publish_clock:
+        parser.error("gimbal mode does not publish /clock")
+    frame_id = args.frame_id or ("base_link" if args.mode in ("body", "gimbal") else "map")
 
     import rclpy
-    from geometry_msgs.msg import TwistStamped
+    from geometry_msgs.msg import QuaternionStamped, TwistStamped
     from rclpy.executors import ExternalShutdownException
     from rclpy.qos import qos_profile_sensor_data
     from rosgraph_msgs.msg import Clock
@@ -98,6 +117,7 @@ def main():
     pending = None
     sequence = 0
     armed = True
+    gimbal = GimbalFrame(args.stamp_offset_ns) if args.mode == "gimbal" else None
     commands = CommandWorker(
         lambda command: request(args.host, "/api/command", command)
     )
@@ -122,9 +142,11 @@ def main():
                 raise ValueError(
                     "only planar x/y velocity and z yaw rate are supported"
                 )
-            command = motion(
-                args.mode, msg.twist.linear.x, msg.twist.linear.y, msg.twist.angular.z
-            )
+            velocity = msg.twist.linear.x, msg.twist.linear.y
+            sampled_ns = stamp_ns(msg)
+            if gimbal is not None:
+                velocity, sampled_ns = gimbal.command(sampled_ns, *velocity)
+            command = motion(args.mode, *velocity, msg.twist.angular.z)
             sequence += 1
             pending = {
                 "ExternalDrive": {
@@ -132,8 +154,7 @@ def main():
                     "input": {
                         "lease_id": args.lease_id,
                         "sequence": sequence,
-                        "sampled_time_ns": msg.header.stamp.sec * 1_000_000_000
-                        + msg.header.stamp.nanosec,
+                        "sampled_time_ns": sampled_ns,
                         "input_epoch": epoch,
                         "placement_revision": revision,
                         "motion": command,
@@ -141,7 +162,11 @@ def main():
                 }
             }
         except ValueError as error:
-            node.get_logger().warning(str(error))
+            node.get_logger().warning(str(error), throttle_duration_sec=2.0)
+
+    def turned(msg):
+        q = msg.quaternion
+        gimbal.heading(stamp_ns(msg), 2 * math.atan2(q.z, q.w))
 
     def pump():
         nonlocal pending, armed, reported_clock_error
@@ -169,7 +194,12 @@ def main():
             commands.submit(command)
 
     node.create_subscription(TwistStamped, args.topic, receive, qos_profile_sensor_data)
-    node.create_timer(0.05, pump)
+    if gimbal is not None:
+        node.create_subscription(
+            QuaternionStamped, args.heading_topic, turned, qos_profile_sensor_data
+        )
+    # Navigation that models the chassis' delay needs its commands sent soon.
+    node.create_timer(0.05 if gimbal is None else 0.01, pump)
     node.get_logger().info(
         f"{args.mode} control: chassis {args.chassis}, lease {args.lease_id}, frame {frame_id}"
     )
