@@ -1021,7 +1021,11 @@ impl Owner {
         let source_id = if robot == Robot::Sentry {
             None
         } else {
-            Some(0x100 + u16::from(robot.referee_number()) + if team == Team::Blue { 100 } else { 0 })
+            Some(
+                0x100
+                    + u16::from(robot.referee_number())
+                    + if team == Team::Blue { 100 } else { 0 },
+            )
         };
         if self.next_map_interaction == u64::MAX {
             return Err("map event id exhausted".into());
