@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Inspection footprints, independent of referee activation and buff enforcement.
-//! 2027 coordinates are read from UC V1.0.0 Figure 5-23, registered by the bases
+//! 2027 coordinates are read from UC V1.1.0 Figure 5-23, registered by the bases
 //! (±11.586 m) and outposts (±3.091 m, ±3.865 m), about ±0.10 m horizontally.
 //! Figure 5-24 shows embedded card spacing, not an exact per-card survey. These
 //! outlines show functional RFID areas, including inferred hidden tunnel pads;
@@ -201,7 +201,7 @@ pub fn areas() -> Vec<Area> {
     );
     add(
         "fortress",
-        "Fortress / base control",
+        "Fortress",
         0.0,
         true,
         &[
@@ -284,7 +284,7 @@ pub fn areas() -> Vec<Area> {
             [532., 840.],
         ],
     );
-    // UC §5.6.4.5/Table 5-27: nine tunnel pads per side. Endpoint centers
+    // UC §5.6.4.5/Table 5-28: nine tunnel pads per side. Endpoint centers
     // follow 250 mm CAD plates, not the old diagonal Figure 5-23 digitization.
     // See scripts/survey-tunnel-rfid.py and docs/tunnel-rfid-calibration.md.
     // Interior centers are inferred below each surveyed roof. The 600 mm

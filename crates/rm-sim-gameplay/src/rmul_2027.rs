@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Standalone RMUL 2027 V1.0.0 authority (UL chapters 3–4).
+//! Standalone RMUL 2027 V1.1.0 authority (UL chapters 3–4).
 //!
 //! This module shares only [`crate::Team`] with other competition engines.
 //! Callers resolve physical hits and RFID contacts; all timers use explicit ns.
@@ -23,17 +23,17 @@ pub enum Format {
 /// Competition and manual revision recorded in every checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ruleset {
-    /// RMUL 3v3 2027 V1.0.0.
-    Rmul2027V1,
-    /// RMUL Infantry 2027 V1.0.0.
-    RmulInfantry2027V1,
+    /// RMUL 3v3 2027 V1.1.0 (2026-12-30).
+    Rmul2027V1_1,
+    /// RMUL Infantry 2027 V1.1.0 (2026-12-30).
+    RmulInfantry2027V1_1,
 }
 impl Format {
     /// Manual identity; neither identity admits UC state.
     pub const fn ruleset(self) -> Ruleset {
         match self {
-            Self::ThreeVsThree => Ruleset::Rmul2027V1,
-            Self::Infantry => Ruleset::RmulInfantry2027V1,
+            Self::ThreeVsThree => Ruleset::Rmul2027V1_1,
+            Self::Infantry => Ruleset::RmulInfantry2027V1_1,
         }
     }
     /// Running duration in ns, UL §§3.3.7 and 4.4.
@@ -139,7 +139,7 @@ pub struct Robot {
     pub allowance: u32,
     /// Heat in tenths of a unit.
     pub heat_tenths: u32,
-    /// Heavy installation has been confirmed by one detected launch (§3.3.6).
+    /// The launcher was installed with its speed module online (§3.3.6).
     pub heavy_upgraded: bool,
     /// Physically installed launcher, caller verifies workbench admission.
     pub heavy_installed: bool,
@@ -149,7 +149,7 @@ pub struct Robot {
     pub burst_launcher: bool,
     /// Launcher locks until heat reaches zero; also cuts first-person video.
     pub overheated: bool,
-    /// Permanent heat lock (Figure 3-12 inclusive boundary).
+    /// Permanent heat lock, once heat exceeds the Figure 3-11 threshold.
     pub heat_locked_for_round: bool,
     /// Permanent overspeed lock (Table 3-9).
     pub overspeed_locked_for_round: bool,
@@ -233,6 +233,33 @@ impl Robot {
             heat_limit: heat,
             cooling_per_s: cooling,
             max_speed_m_s: speed,
+        }
+    }
+    /// Latch Table 3-13 suppression three seconds after defeat or disconnection,
+    /// and release every latched cause once alive with positive allowance.
+    /// Call before clearing either timestamp so an elapsed delay is not lost.
+    fn settle_suppression(&mut self, now: u64) {
+        self.large_suppressed |= self
+            .defeated_at_ns
+            .into_iter()
+            .chain(self.offline_since_ns)
+            .any(|t| now.saturating_sub(t) >= 3 * SECOND);
+        if self.hp > 0 && self.online && self.allowance > 0 {
+            self.large_suppressed = false;
+        }
+    }
+    /// Grant upgraded properties once the installed launcher's speed module is
+    /// online (UL §3.3.6). A defeated Heavy waits until it is alive again.
+    fn settle_upgrade(&mut self) {
+        if self.heavy_installed
+            && self.speed_module_online
+            && self.online
+            && self.hp > 0
+            && !self.heavy_upgraded
+        {
+            self.heavy_upgraded = true;
+            self.max_hp = 450;
+            self.hp = (self.hp + 350).min(450);
         }
     }
     fn new(format: Format, id: u32, team: Team, role: Role) -> Self {
@@ -487,11 +514,7 @@ impl Match {
         if large != (r.role == Role::Heavy) || (large && !r.heavy_installed) {
             return false;
         }
-        if large && r.hp > 0 && !r.heavy_upgraded {
-            r.heavy_upgraded = true;
-            r.max_hp = 450;
-            r.hp = (r.hp + 350).min(450);
-        }
+        r.settle_suppression(self.elapsed_ns);
         if large {
             if r.allowance == 0 {
                 r.large_suppressed = true;
@@ -534,7 +557,7 @@ impl Match {
             }
         }
         r.heat_tenths = r.heat_tenths.saturating_add(if large { 1000 } else { 100 });
-        if r.heat_tenths >= 10 * (stats.heat_limit + if large { 200 } else { 100 }) {
+        if r.heat_tenths > 10 * (stats.heat_limit + if large { 200 } else { 100 }) {
             r.heat_locked_for_round = true;
         }
         if r.heat_tenths > 10 * stats.heat_limit {
@@ -569,16 +592,15 @@ impl Match {
             let Some(source) = source else {
                 return 0;
             };
-            let r = &self.robots[source];
+            let r = &mut self.robots[source];
+            r.settle_suppression(self.elapsed_ns);
+            // Table 3-13; an offline speed module is total packet loss.
             if !r.heavy_upgraded
                 || r.last_launch_ns
                     .is_none_or(|t| self.elapsed_ns.saturating_sub(t) >= 4 * SECOND)
                 || r.large_suppressed
                 || !r.launcher_link_good
-                || r.offline_since_ns
-                    .is_some_and(|t| self.elapsed_ns.saturating_sub(t) >= 3 * SECOND)
-                || r.defeated_at_ns
-                    .is_some_and(|t| self.elapsed_ns.saturating_sub(t) >= 3 * SECOND)
+                || !r.speed_module_online
             {
                 return 0;
             }
@@ -671,6 +693,7 @@ impl Match {
         if hp < self.robots[i].hp {
             self.hurt(i, self.robots[i].hp - hp, true);
         } else {
+            self.robots[i].settle_suppression(self.elapsed_ns);
             self.robots[i].hp = hp;
             if hp > 0 {
                 self.robots[i].defeated_at_ns = None;
@@ -764,6 +787,7 @@ impl Match {
             return Err("Heavy installation requires a live online robot");
         }
         self.robots[i].heavy_installed = installed;
+        self.robots[i].settle_upgrade();
         Ok(())
     }
     /// Select 3v3 Infantry table profiles before countdown.
@@ -818,9 +842,7 @@ impl Match {
         }
         self.teams[t].gold -= cost;
         self.robots[i].allowance = allowance;
-        if self.robots[i].online && self.robots[i].hp > 0 && allowance > 0 {
-            self.robots[i].large_suppressed = false;
-        }
+        self.robots[i].settle_suppression(self.elapsed_ns);
         Ok(())
     }
     /// Supply measured chassis motor power in W; reject nonfinite/negative data.
@@ -878,6 +900,7 @@ impl Match {
             return false;
         };
         let r = &mut self.robots[i];
+        r.settle_suppression(self.elapsed_ns);
         if r.online && !online {
             r.offline_since_ns = Some(self.elapsed_ns);
         }
@@ -887,10 +910,13 @@ impl Match {
         r.online = online;
         r.speed_module_online = speed_online;
         r.offline_modules = offline_modules;
+        r.settle_suppression(self.elapsed_ns);
+        r.settle_upgrade();
         true
     }
     /// Report whether Heavy launcher packet loss is below 5% (§3.3.3).
     /// The caller measures the link; other roles have no such 42 mm gate.
+    /// A recovered link clears only this Table 3-13 suppression cause.
     pub fn observe_launcher_link(&mut self, id: u32, good: bool) -> bool {
         let Some(i) = self.robot_index(id) else {
             return false;
@@ -900,11 +926,6 @@ impl Match {
             return false;
         }
         r.launcher_link_good = good;
-        if !good {
-            r.large_suppressed = true;
-        } else if r.hp > 0 && r.online && r.allowance > 0 {
-            r.large_suppressed = false;
-        }
         true
     }
     /// Advance explicit time; settlements use a canonical 100 ms clock.
@@ -1008,9 +1029,8 @@ impl Match {
             let gap = self.trailing_gap(self.robots[i].team);
             let r = &mut self.robots[i];
             let stats = r.stats();
-            if r.hp > 0 && r.online && r.allowance > 0 && r.launcher_link_good {
-                r.large_suppressed = false;
-            }
+            r.settle_suppression(now);
+            r.settle_upgrade();
             let cooling = stats.cooling_per_s * if now <= r.cooling_until_ns { 3 } else { 2 };
             // A 100 ms cooling decrement in tenths is the per-second rate;
             // every source rate is even, so the 1.5x multiplier is exact.

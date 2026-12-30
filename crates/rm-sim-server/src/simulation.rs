@@ -2717,7 +2717,7 @@ mod tests {
             performance,
         };
         sim.apply(&pick(power)).unwrap();
-        // Native Table 5-17: a level-one power-focused chassis has 150 HP.
+        // Native Table 5-18: a level-one power-focused chassis has 150 HP.
         assert_eq!(sim.snapshot().rmuc_2027.unwrap().game.robots[0].max_hp, 150);
         let fixed = Performance::Fixed(Stats {
             max_hp: 10_000,

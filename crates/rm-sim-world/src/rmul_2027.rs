@@ -10,7 +10,7 @@ use crate::gameplay::rmul_2027::{Format, Match, Phase, Role, Zone};
 use crate::{ChassisPlacement, Field, FieldError, RefereeCommand, RobotKind, referee};
 
 impl Field {
-    /// Distinct RMUL 2027 V1.0.0 authority, absent for RMUC and bare worlds.
+    /// Distinct RMUL 2027 V1.1.0 authority, absent for RMUC and bare worlds.
     ///
     /// ```
     /// use rm_sim_world::{Field, FieldConfig, gameplay::rmul_2027::Format};
@@ -203,8 +203,8 @@ impl Field {
                 "stop before installing the RMUL launcher",
             ));
         }
-        // UL §3.3.6: the install action is virtual; the referee-confirmed shot
-        // remains necessary for upgraded HP/heat. This is a practice body proxy.
+        // UL §3.3.6: the install action is virtual; upgraded HP/heat apply once
+        // the speed module is online. This is a practice body proxy.
         self.authority
             .rmul_mut()
             .unwrap()
@@ -338,8 +338,8 @@ mod tests {
         f.convert_heavy_to_hero(id).unwrap();
         let game = f.rmul_2027().unwrap();
         assert!(game.robots[0].heavy_installed);
-        assert!(!game.robots[0].heavy_upgraded);
-        assert_eq!(game.robots[0].max_hp, 100);
+        assert!(game.robots[0].heavy_upgraded);
+        assert_eq!((game.robots[0].hp, game.robots[0].max_hp), (450, 450));
     }
 
     #[test]

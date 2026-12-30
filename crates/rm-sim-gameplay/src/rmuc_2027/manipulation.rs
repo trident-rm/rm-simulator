@@ -13,7 +13,7 @@ mod tests;
 
 /// Required insertion and upward travel, metres (UC §5.4.3 steps 2/3).
 pub const TRAVEL_M: f64 = 0.1;
-/// Q alignment tolerance in radians, inclusive (UC Table 5-10).
+/// Q alignment tolerance in radians, inclusive (UC Table 5-11).
 pub const ANGLE_RAD: f64 = 5. * std::f64::consts::PI / 180.;
 /// Simulator travel tolerance, metres; not specified by the manual.
 pub const POSITION_M: f64 = 0.003;

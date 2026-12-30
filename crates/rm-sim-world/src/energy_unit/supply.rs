@@ -5,7 +5,7 @@ use super::*;
 use sim_engine::retention::{PullOffLimits, PullOffOutcome, PullOffState};
 
 /// Upper bound on magnetic withdrawal resistance, excluding gravity.
-/// RMUC 2027 V1.0.0 §4.2.6, printed p.45, Figures 4-21–4-22.
+/// RMUC 2027 V1.1.0 §4.2.6, printed p.45, Figures 4-21–4-22.
 pub const MAX_RETENTION_N: f64 = 10.;
 
 /// A source Unit mount and its restorable constrained withdrawal state.

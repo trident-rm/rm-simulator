@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC V1.0.0 §§5.6.4.1–4, 5.6.4.9 continuous field benefits.
+//! UC V1.1.0 §§5.6.4.1–4, 5.6.4.9 continuous field benefits.
 use super::*;
 
 /// Effective continuous field benefits; same-type defense uses the strongest source.
@@ -33,14 +33,10 @@ pub enum Activation {
     Weakened,
     /// No unexpired physical detection, including the two-second grace.
     NoContact,
-    /// The robot's team does not fully control this Outpost territory.
-    OutpostNotFull,
     /// The original side still controls its Outpost territory.
     FortressDisabled,
     /// Opponent Fortress requires three elapsed minutes.
     FortressTooEarly,
-    /// Another team holds the Central Highland activation latch.
-    HighlandHeld,
     /// Another defending robot holds the Fortress activation latch.
     FortressHeld,
 }
@@ -103,12 +99,6 @@ impl Match {
             return NoContact;
         }
         match point {
-            Point::Outpost
-                if self.control.snapshot().territories[side.index()].control
-                    != ControlState::Full(r.team) =>
-            {
-                OutpostNotFull
-            }
             Point::Fortress
                 if self.control.snapshot().territories[side.index()]
                     .control
@@ -119,9 +109,6 @@ impl Match {
             }
             Point::Fortress if r.team != side && self.elapsed_ns() < THREE_MIN_NS => {
                 FortressTooEarly
-            }
-            Point::CentralHighland if self.highland_team[side.index()] != Some(r.team) => {
-                HighlandHeld
             }
             Point::Fortress
                 if r.team == side && self.fortress_robot[side.index()] != Some(r.id) =>
@@ -167,7 +154,7 @@ impl Match {
                 }
                 Posture::Defense => {
                     effects.defense_pct = effects.defense_pct.max(if s.enhanced {
-                        99
+                        100
                     } else if s.weakened() {
                         25
                     } else {
@@ -219,7 +206,7 @@ impl Match {
             .defense_pct
             .max(self.assembly[r.team.index()].defense_pct());
         // Weakness prevents RFID-point benefits (§5.3.2), not non-field Rune
-        // benefits, which survive death and apply while their source exists (Table 5-26).
+        // benefits, which survive death and apply while their source exists (Table 5-27).
         if !r.online || r.combat.weakened {
             return effects;
         }

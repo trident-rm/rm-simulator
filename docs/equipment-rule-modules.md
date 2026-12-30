@@ -16,7 +16,7 @@ nix develop -c env CARGO_TARGET_DIR=/tmp/rm-equipment-target \
 ```
 
 `Outposts` borrows both HP values, permanent rotor-stop timestamps and mutable
-`Control`. Damage executes the native UC §5.6.1 / Table 5-21 destruction
+`Control`. Damage executes the native UC §5.6.1 / Table 5-22 destruction
 transition, including an immediate 500-HP ownership-transfer rebuild when
 appropriate. Operator HP overrides cannot resurrect destroyed outposts.
 Advance `Control` explicitly in nanoseconds and pass its returned events to

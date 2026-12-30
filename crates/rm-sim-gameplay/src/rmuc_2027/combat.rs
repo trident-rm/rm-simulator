@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Native UC 2027 V1.0.0 §§5.1, 5.3–5.5 combat lifecycle state and tables.
+//! Native UC 2027 V1.1.0 §§5.1, 5.3–5.5 combat lifecycle state and tables.
 use super::match_rules::{GroundRole, Robot};
 use crate::{InfantryChassis, InfantryLauncher, Stats};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const SETTLEMENT_NS: u64 = 100_000_000;
 /// Six-second out-of-combat and remote-delivery delay, UC Table 2-1/§5.3.
 pub const SIX_SECONDS_NS: u64 = 6_000_000_000;
-/// Level thresholds in tenths of XP, UC Table 5-15; shared XP rounds to 0.1.
+/// Level thresholds in tenths of XP, UC Table 5-16; shared XP rounds to 0.1.
 pub const EXPERIENCE_TENTHS: [u64; 10] = [
     0, 5500, 11000, 16500, 22000, 27500, 33000, 38500, 44000, 50000,
 ];
@@ -28,6 +28,46 @@ pub struct Respawn {
     pub original_ns: u64,
     /// Accumulated progress, at one or four progress-ns per simulation-ns.
     pub progress_ns: u64,
+}
+/// Heavy 42 mm damage-suppression authority, UC §5.4.2/Table 5-8. The idle and
+/// speed-module causes are derived from time and connectivity instead of latched.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suppression {
+    /// Suppressed by unavailability, overfire or a third postmortem launch until
+    /// the Heavy is alive with positive allowance.
+    pub latched: bool,
+    /// Running-round time of the last detected 42 mm launch, in ns.
+    pub last_launch_ns: Option<u64>,
+    /// When the Heavy last became defeated or offline, in running-round ns.
+    pub unavailable_since_ns: Option<u64>,
+    /// 42 mm launches since the current defeat.
+    pub postmortem_launches: u8,
+}
+/// Delay from defeat or disconnection to 42 mm suppression, UC Table 5-8.
+pub const UNAVAILABLE_SUPPRESSION_NS: u64 = 3_000_000_000;
+/// Idle time without a 42 mm launch that suppresses its damage, UC Table 5-8.
+pub const IDLE_SUPPRESSION_NS: u64 = 4_000_000_000;
+impl Suppression {
+    pub(super) fn record_launch(&mut self, now_ns: u64, defeated: bool) {
+        self.last_launch_ns = Some(now_ns);
+        if defeated {
+            self.postmortem_launches = self.postmortem_launches.saturating_add(1);
+            self.latched |= self.postmortem_launches >= 3;
+        }
+    }
+    pub(super) fn settle(&mut self, now_ns: u64, available: bool, has_allowance: bool) {
+        if !available {
+            self.unavailable_since_ns.get_or_insert(now_ns);
+        }
+        self.latched |= self
+            .unavailable_since_ns
+            .is_some_and(|t| now_ns.saturating_sub(t) >= UNAVAILABLE_SUPPRESSION_NS);
+        if available {
+            self.unavailable_since_ns = None;
+            self.postmortem_launches = 0;
+            self.latched &= !has_allowance;
+        }
+    }
 }
 /// Complete per-robot combat authority, independent of physics and host time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +92,7 @@ pub struct Combat {
     pub heat_tenths: u64,
     /// Heat limit exceeded; stays latched until heat reaches zero.
     pub overheated: bool,
-    /// Permanent heat lock; Figure 5-1's inclusive boundary is the adopted policy.
+    /// Permanent heat lock, once heat exceeds the Figure 5-1 threshold.
     pub heat_locked_for_round: bool,
     /// Temporary overspeed lock deadline, in running-round nanoseconds.
     pub overspeed_until_ns: u64,
@@ -67,6 +107,8 @@ pub struct Combat {
     /// Simulator Hero conversion has installed the Heavy launcher; reset each round.
     #[serde(default)]
     pub heavy_installed: bool,
+    /// Heavy 42 mm damage suppression, UC Table 5-8; other roles leave it default.
+    pub suppression: Suppression,
     /// Time of last launch or actual HP loss; None means initially out of combat.
     pub last_combat_ns: Option<u64>,
     /// Own supply RFID expiry, including detection while defeated.
@@ -116,6 +158,7 @@ impl Default for Combat {
             localization_module_online: true,
             allowance: 0,
             heavy_installed: false,
+            suppression: Suppression::default(),
             last_combat_ns: None,
             supply_expires_ns: None,
             vantage_expires_ns: None,
@@ -148,6 +191,16 @@ impl Combat {
             || now_ns < self.overspeed_until_ns
             || !self.speed_module_online
     }
+    /// Whether a Heavy's 42 mm hits deal no damage right now, UC Table 5-8. An
+    /// offline speed module is total packet loss, above the table's 5% threshold.
+    pub fn large_suppressed(&self, now_ns: u64) -> bool {
+        self.suppression.latched
+            || !self.speed_module_online
+            || self
+                .suppression
+                .last_launch_ns
+                .is_none_or(|t| now_ns.saturating_sub(t) >= IDLE_SUPPRESSION_NS)
+    }
     /// Heat-induced first-person video cut; permanent launch lock alone does
     /// not extend the cut after heat cools to zero (UC §5.1.3).
     pub fn video_cut(&self) -> bool {
@@ -164,6 +217,12 @@ impl Combat {
             && self.heat_tenths <= 1_000_000
             && self.healing_carry.unsigned_abs() <= 100_000_000
             && self.last_combat_ns.is_none_or(|t| t <= now_ns)
+            && self
+                .suppression
+                .last_launch_ns
+                .into_iter()
+                .chain(self.suppression.unavailable_since_ns)
+                .all(|t| t <= now_ns)
             && self
                 .deliveries
                 .iter()

@@ -558,7 +558,12 @@ mod tests {
         game.start(1);
         game.advance_ns(COUNTDOWN_NS);
         game.set_outpost_hp(Team::Red, 0);
-        game.advance_ns(5_000_000_000);
+        let opponent = shooter + 1;
+        game.add_robot(opponent, Team::Blue, GroundRole::Infantry);
+        for _ in 0..5 {
+            game.observe(opponent, Team::Red, Point::Outpost, true);
+            game.advance_ns(1_000_000_000);
+        }
         game.observe(shooter, Team::Red, Point::Fortress, true);
         game.advance_ns(0);
         game.fortress_reserve_used[0] = 99;

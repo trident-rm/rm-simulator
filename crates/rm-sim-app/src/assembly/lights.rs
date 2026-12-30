@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Source diffuser bindings and UC2027 §5.4.3 Table 5-13 indication.
+//! Source diffuser bindings and UC2027 §5.4.3 Table 5-14 indication.
 use super::{Root, runs};
 use crate::session::Session;
 use bevy::{
@@ -427,7 +427,7 @@ fn update(
         {
             state = Indication::Idle;
         }
-        // Between finishing P and starting Q, Table 5-13's step-4 indication.
+        // Between finishing P and starting Q, Table 5-14's step-4 indication.
         if state == Indication::Aligning && run.twist_target_rad.is_none() {
             state = Indication::Raised;
         }
@@ -445,7 +445,7 @@ fn update(
             .map_or(&[][..], Vec::as_slice);
         let selected = nearest(a, run.attempt.target_q_rad[0] as f32) == Some(lamp.angle_rad);
         let current = nearest(a, pose.q_rad as f32) == Some(lamp.angle_rad);
-        // Chase speed is a presentation policy, absent from Table 5-13.
+        // Chase speed is a presentation policy, absent from Table 5-14.
         let chase = ((session.presentation_time_ns() % 1_000_000_000) as f32 / 1e9 - 0.5)
             * std::f32::consts::PI;
         let flowing = nearest(a, chase) == Some(lamp.angle_rad);

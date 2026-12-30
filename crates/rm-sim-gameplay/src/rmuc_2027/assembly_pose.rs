@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC §5.4.3, Table 5-10 and Figure 5-10: seeded assembly pose candidates.
+//! UC §5.4.3, Table 5-11 and Figure 5-10: seeded assembly pose candidates.
 //!
 //! These are equipment OXYZ coordinates, never world Euler angles. Sampling
 //! angles uniformly is a simulator policy; the manual specifies ranges, not a
@@ -71,7 +71,7 @@ pub struct Targets {
     pub q_rad: Vec<f64>,
 }
 impl Targets {
-    /// Sample Table 5-10 candidates with deterministic SplitMix64 bits.
+    /// Sample Table 5-11 candidates with deterministic SplitMix64 bits.
     ///
     /// Level four shares x/z; the second y lies up to 400 mm
     /// below the first (§5.4.3). Independent orientations are a simulator policy where no paired angular

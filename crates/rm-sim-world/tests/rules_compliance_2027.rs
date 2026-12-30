@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Independent regression cases from the RMUC/RMUL V1.0.0 rule audit.
+//! Independent regression cases from the RMUC/RMUL V1.1.0 rule audit.
 use rm_sim_world::{
     ChassisCommand, ChassisConfig, ChassisPlacement, Field, FieldConfig, Pose, RefereeCommand,
     RobotKind, Team as PhysicalTeam,
@@ -26,7 +26,7 @@ fn uc() -> UcMatch {
 
 #[test]
 fn uc_heavy_42mm_damage_cannot_award_xp_to_17mm_infantry() {
-    // UC Table 5-14 restricts fallback projectile recipients to robots able
+    // UC Table 5-15 restricts fallback projectile recipients to robots able
     // to deal that caliber's damage AND eligible to acquire experience.
     let mut g = uc();
     g.advance_ns(300 * SECOND);
@@ -40,6 +40,14 @@ fn uc_heavy_42mm_damage_cannot_award_xp_to_17mm_infantry() {
         .combat
         .allowance = 100;
     assert!(g.heavy_unlocked(Team::Red));
+    // Table 5-8 suppresses 42 mm damage unless a launch preceded it within 4 s.
+    g.robots
+        .iter_mut()
+        .find(|r| r.id == 1)
+        .unwrap()
+        .combat
+        .allowance = 1;
+    g.record_launch(1, 16.);
     assert_eq!(g.hit(Target::Robot(4), Some(1), Caliber::Mm42), 200);
     let xp = g
         .robots
@@ -53,7 +61,7 @@ fn uc_heavy_42mm_damage_cannot_award_xp_to_17mm_infantry() {
 
 #[test]
 fn uc_non_projectile_death_distributes_unidentified_kill_xp() {
-    // UC Table 5-14: deaths from causes other than armor attacks have no
+    // UC Table 5-15: deaths from causes other than armor attacks have no
     // identified killer; non-projectile kill experience is shared among live Infantry.
     let mut g = uc();
     assert_eq!(g.damage_robot(4, 200, true), 200);
@@ -95,7 +103,7 @@ fn uc_explicit_pre_round_performance_cannot_change_after_start() {
 
 #[test]
 fn ul_power_buffer_recharges_during_chassis_cut() {
-    // UL §3.3.1.4/Figure 3-13 settles Z -= (Pr-Pl)*0.1 at 10 Hz.
+    // UL §3.3.1.4/Figure 3-12 settles Z -= (Pr-Pl)*0.1 at 10 Hz.
     let mut g = UlMatch::new(Format::ThreeVsThree);
     g.add_robot(3, Team::Red, Role::Infantry).unwrap();
     g.start();

@@ -628,7 +628,7 @@ fails regressions beyond a relative tolerance, and the run reports `passed`,
 
 ## Match rules and scoring
 
-The bound field runs the native RMUC 2027 V1.0.0 authority. It covers territory
+The bound field runs the native RMUC 2027 V1.1.0 authority. It covers territory
 capture and scoring, mutable Outpost ownership, Base/Outpost damage, combat heat
 and allowance, healing and respawn, performance and experience, field buffs,
 terrain traversal, Rune opportunities, virtual assembly and adaptive armor.

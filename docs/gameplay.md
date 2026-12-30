@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 hxyulin <hxyulin@proton.me> -->
 # Native 2027 competition gameplay
 
-`rm-sim-gameplay` runs 2027 V1.0.0 rules without Bevy, Rapier, CAD,
+`rm-sim-gameplay` runs 2027 V1.1.0 rules without Bevy, Rapier, CAD,
 networking or host time. `rmuc_2027::match_rules::Match` owns RMUC; the separate
 `rmul_2027::Match` owns RMUL 3v3 and Infantry 1v1. See
 [RMUL support and limitations](rmul-2027.md). The 2026 engine is archived at `rm2026-final`.
@@ -30,22 +30,24 @@ engine. Remaining unsupported rules are listed in the
 
 ## RMUC 2027 control component
 
-`rm_sim_gameplay::rmuc_2027::Control` implements the UC V1.0.0 territory
+`rm_sim_gameplay::rmuc_2027::Control` implements the UC V1.1.0 territory
 state machine. The native match adapter consumes it; live world admission requires
 native source bindings.
 
-The component implements UC §5.6.2, Tables 5-20–5-21, and the ownership-transfer
+The component implements UC §5.6.2, Tables 5-21–5-22, and the ownership-transfer
 part of §5.6.1:
 
-- Four territories start fully controlled by their original teams. Each combines
-  its two constituent buff points; team presence at either point counts.
+- Four territories start fully controlled by their original teams. An outpost
+  territory combines the Outpost and Central Highland points; team presence at
+  either point counts. A base territory contains only its Base point.
+  `Control::set_activation` rejects the Fortress.
 - Five seconds of uncontested opposing activation changes full control to
   temporary control for the opposing team. Incomplete progress rolls back at the
   same rate when occupation ends; opposing presence anywhere in the same
   territory pauses progress.
-- Five seconds without the temporary controller's activation gives full control
-  to the other team, even if no robot is present. The temporary controller's
-  return rolls incomplete recovery back. Only the initial owner can fully
+- Five seconds of uncontested activation by the other team turns temporary
+  control into that team's full control. An empty territory rolls incomplete
+  progress back and otherwise keeps its state. Only the initial owner can fully
   control a base territory.
 - Outpost destruction changes full control to temporary control for the same
   team, or temporary control to full control for its current controller. Physical
@@ -57,7 +59,7 @@ part of §5.6.1:
   requires full control of that team's original outpost territory.
 
 `set_activation(side, point, [red_present, blue_present])` replaces resolved team
-presence at one point. The caller must enforce robot eligibility, zone disabling
+presence at one point. It returns an error for the Fortress. The caller must enforce robot eligibility, zone disabling
 and the two-second activation expiry before submitting it. Changing points within
 one territory preserves aggregate occupation continuity. Robot count does not
 multiply capture speed. `outpost_destroyed(side)` observes an authoritative
@@ -93,9 +95,9 @@ cargo test --locked -p rm-sim-gameplay --doc rmuc_2027
 
 `just control-test` runs the native 2027 unit suite, the additional
 `tests/control_2027.rs` scenarios, physical world-adapter tests and Python console
-tests without a GPU. The additional scenarios enumerate all 16 two-point/team
-presence combinations for all 12 valid territory/control-state pairs (192
-cases), exercise both sides and every ground role, and compare explicit time
+tests without a GPU. The additional scenarios enumerate every constituent-point
+and team presence combination for every valid control state of all four
+territories, exercise both sides and every ground role, and compare explicit time
 partitions across JSON restore. Exact-boundary regressions cover two-second
 RFID expiry, five-second capture, the three-minute Fortress unlock, ten-second
 armor opening and three-second retained progress. Captures split the enclosing
@@ -115,7 +117,7 @@ Big arm counts and each ring-table tier, including exact target deadlines and
 restore across pending bonus hits.
 
 Continuous native field benefits now include own Base/Vantage 50% defense,
-exclusive Central Highland 25% defense, own Fortress 50% defense plus historical
+Central Highland 25% defense for both teams, own Fortress 50% defense plus historical
 Base-deficit cooling/reserve, and enemy Fortress 100% vulnerability until armor
 opens. Same-type defense uses the strongest value; defense and vulnerability
 combine before nearest-integer damage rounding (§5.6.4.1). Ordinary projectile
@@ -132,7 +134,7 @@ for its explicit per-side/per-round lifetime.
 
 ## Live RMUC 2027 control and structures
 
-`rmuc_2027::match_rules::Match` owns the explicit RMUC 2027 V1.0.0 subset:
+`rmuc_2027::match_rules::Match` owns the explicit RMUC 2027 V1.1.0 subset:
 countdown/round clock, per-robot RFID expiry, eligibility and mutual exclusion,
 Fortress timers, control, base/outpost HP, physical ownership and rebuilds,
 permanent rotor stops, attack totals and single-round results. Native combat
@@ -140,7 +142,8 @@ adds 10 Hz heat/cooling, launch locks and allowance, delayed logistics, healing,
 respawn/weakness/invincibility, combat XP and Infantry performance. The initial
 level cap starts at five and virtual assembly raises it to seven/ten. Adaptive
 reinforcement uses frozen selection-time areas and native observations/statistics.
-The user-selected permanent heat-lock boundary is Figure 5-1's `>=`.
+Only heat above the permanent threshold locks a launcher for the round (Figure 5-1).
+42 mm damage follows the Table 5-8 suppression causes at the moment of the hit.
 It receives
 physical contact observations and explicit nanosecond durations only.
 `rm-sim-world::rmuc_2027::State` supplies source detector geometry and
@@ -163,7 +166,7 @@ mechanism sensors and ordered manipulation. It does not yet replace the live
 referee-button prototype below or grant its own match rewards.
 
 `rmuc_2027::assembly` implements the progression state machine from UC §5.4.3
-and Tables 5-11/12 without robot manipulation. A referee starts an attempt with
+and Tables 5-12/13 without robot manipulation. A referee starts an attempt with
 team and difficulty, then presses **Finish assembly** before the deadline or
 lets it time out. Cancel also releases the core without rewards. Repeated
 Finish is refused. Attempts, outcomes, deadlines, completion counts and rewards
@@ -181,7 +184,7 @@ required manipulation, including both level-four cores. **Every difficulty uses
 Pause freezes the timer; SkipTo ages it normally. There is no physical Heavy,
 RFID, attachment, paired-step, recovery or invincibility requirement in this mode.
 
-Successful attempts grant Table 5-12 recurring income, Infantry caps and strongest
+Successful attempts grant Table 5-13 recurring income, Infantry caps and strongest
 25%/50% permanent robot/Base/owned-Outpost defense. Income settles on round-aligned
 ten-second boundaries, with no terminal 7:00 payment. Completion submitted at a
 settlement timestamp affects future payments. Full Heavy upgrades and physical launcher installation remain deferred; the
@@ -200,21 +203,23 @@ invincible hits still enter statistics. Each impact retains its classification
 at contact time; later selections never rewrite history. The coordinate-free
 `Match::hit` remains an explicitly default-armor API for synthetic callers.
 
-One opportunity accumulates each elapsed minute. After ten identified hits on
-enemy armor, `SelectReinforcement` spends one and selects the common bottom-left
+One opportunity accumulates each elapsed minute. Both teams must reach ten
+launches and ten identified enemy hits since either side's armor last changed.
+Then `SelectReinforcement` spends one opportunity and selects the common bottom-left
 center for that team's robot/Base/currently owned Outpost plates. This is a
 referee proxy for the unavailable playable Radar. Each plate uses its own area;
 a common center can lie outside a smaller plate. Selection persists through
 respawn and Outpost transfers, with ownership selecting the applicable team's
-region. Reset clears it.
+region. `RestoreDefaultArmor` spends one opportunity to return the team to
+default armor, without the launch and hit condition. Reset clears the selection.
 
 **Area is frozen at selection time**, not recomputed on hits or launches.
 Reselecting spends another opportunity and snapshots new accuracy. The area
 fraction is rounded once to parts per billion; positions use integer micrometres.
 Undefined accuracy freezes default armor until another selection, consuming the
 opportunity. Circle boundaries are reinforced and circles crossing plate edges
-are clipped without resizing. These are adopted user policies, not official
-rule clarifications. See [the rules reference](rules-2027.md#uc-adaptive-armor).
+are clipped without resizing. These are adopted user policies. The frozen area
+differs from official Q&A #50, which answers that the area updates in real time. See [the rules reference](rules-2027.md#uc-adaptive-armor).
 
 The `adaptive_2027` suite covers timing/prerequisites, frozen/undefined areas,
 reselection, clipping/boundaries, damage/defense, respawn, Outpost transfer and
@@ -228,19 +233,20 @@ In an RMUC 2027 running round, **J → Convert to Hero** replaces the parked
 Engineer's chassis and visual model with the source folding Hero. The player
 keeps its id, team and Heavy roster slot. Launcher permission follows UC §5.7.1:
 L3 completion or `300 - M/50 - 2N/3` elapsed seconds, with historical maxima
-of opponent-minus-own Base HP and control. Negative thresholds unlock immediately
-(simulator policy); the exact fractional boundary is inclusive. No conversion
-is allowed during an unfinished assembly/Core recovery, while moving, defeated
+of opponent-minus-own Base HP and control. Negative thresholds unlock immediately;
+the exact fractional boundary is inclusive. No conversion is allowed during an unfinished assembly/Core recovery, while moving, defeated
 or offline. Conversion releases existing held cargo rather than deleting it.
 
 This is an explicit gameplay approximation: conversion is available wherever
-parked, without workbench installation or the confirmation shot. It installs a
+parked, without workbench installation. The 42 mm speed module must be online
+(UC §5.7.1). It installs a
 600-HP Heavy (existing damage preserved), 300 heat limit, 100/s cooling, a
 100-heat 42 mm launch, and the Hero's configured weapon speed/rate within host
 caps. Initial ammunition remains zero. Buy 42 mm ammunition through the existing
 controls: one shell for 10 gold at a service zone, or ten for 150 gold remotely
 with six-second delivery; the team cap is 100. Direct hits use the native
-200-HP damage table; **42 mm idle/death/link suppression remains deferred**.
+200-HP damage table. Table 5-8 suppression applies, so an idle, overfired,
+defeated or disconnected Heavy deals no 42 mm damage.
 Adaptive accuracy statistics continue to count only 17 mm launches/hits.
 
 The swap is immediate, with collision geometry rebuilt and placement revision
@@ -258,7 +264,7 @@ the simulator's countdown is the pre-self-check selection cutoff. Model choice
 and the navigation controller do not choose this rule identity. Mode selection
 survives starting another round; posture usage resets each round.
 
-Movement is the initial posture. Attack/Defense/Movement implement Table 5-28,
+Movement is the initial posture. Attack/Defense/Movement implement Table 5-29,
 including five-second selection cooldowns, strict `>180 s` cumulative weakening,
 independent 15 s enhanced budgets and automatic enhanced expiry. Enhanced time
 also counts toward ordinary posture use. Simulator policy: usage pauses while
@@ -319,7 +325,7 @@ accuracy consequences remain deferred with the Radar observation system.
 
 ### Native Radar and team intelligence
 
-UC §5.7.4 Tables 5-29–30 are native authority in `rmuc_2027::radar`:
+UC §5.7.4 Tables 5-30–31 are native authority in `rmuc_2027::radar`:
 position reports update integer-tenth progress/history, interrupted streams
 produce wrong samples every 500 ms, and opposing/friendly localization thresholds
 are 100/50. Enemy vulnerability is 15% at 100 and 20% at 120, combined with
@@ -342,7 +348,7 @@ inputs survive complete restore.
 HP ceiling, ammunition and defense. Radar position alone never discloses those
 fields. Independent decoded information is accepted through a typed referee
 injection, with a one-second simulator freshness policy. Unlocalized last reports
-fade after 500 ms and disappear after two seconds; Table 5-30 localization remains
+fade after 500 ms and disappear after two seconds; Table 5-31 localization remains
 available while progress meets its threshold. Enemy health in the scoreboard and
 roster also follows these observed fields. Full prediction checkpoints still
 contain authority: this is a presentation boundary, not an anti-cheat security

@@ -9,7 +9,7 @@ remains separate; normal app/server builds now default to the bound 2027 package
 
 The initial package is a **CAD rest-pose sandbox** with source-colored scenery,
 static collision and chassis exploration. A separately generated, checksummed
-structure binding enables the **RMUC 2027 V1.0.0 control/structure match subset**
+structure binding enables the **RMUC 2027 V1.1.0 control/structure match subset**
 described below. The 2026 field is archived at `rm2026-final`.
 The [December 17 Outpost update](semantic-assets.md#december-17-outpost-fixes)
 aligns both 2027 towers with their own rotor pivots and scoring faces.
@@ -347,7 +347,8 @@ or the manual Sentry. Both hosts and clients must use the same bound package.
 No season Cargo features are required; see [runtime admission](seasons.md).
 
 The binding sidecar is named and SHA-256-pinned by `manifest.json`; it identifies
-**RMUC 2027 V1.0.0**, not RMUL or an unspecified season. Loading validates its
+**RMUC 2027 V1.0.0**, not RMUL or an unspecified season. That label is the CAD
+binding's provenance; the match runs the V1.1.0 rules. Loading validates its
 source hash, detector poses, dimensions, axis vectors and joint contracts.
 Prediction uses the same package fingerprint and authoritative restored rules.
 
@@ -363,11 +364,11 @@ point cannot activate it merely by sharing x/y. Each eligible ground robot has
 its own two-second expiry for each point; pause freezes that clock. Death,
 offline status and departure remove eligibility immediately.
 
-Central-highland activation is mutually exclusive between teams. The first
-eligible side keeps its latch through expiry; simultaneous first detections use
-ascending chassis id as a deterministic simulation tie-break. Different points
-in one territory can still contest. Outpost RFID requires full control of its
-territory. Own Fortress requires loss of own outpost-territory control, allows
+Both teams can activate the Central Highland at the same time (UC §5.6.4.4).
+Presence of both teams in one territory pauses its capture progress. Any ground
+robot can activate an Outpost point to change control, but its healing, exchange
+and weakness removal need full control of the territory. The Fortress controls
+no territory. Own Fortress requires loss of own outpost-territory control, allows
 only the first own robot, and opposing Fortress also requires three minutes and
 control of that side's outpost territory (§5.6.4). Opposing Fortress occupation
 opens base protective armor after ten seconds, retaining paused progress for
@@ -727,8 +728,8 @@ python3 scripts/install-field-detail.py \
 
 This is a playable, single-round RMUC combat/control subset. Heavy, assembly,
 aerial, dart and Radar equipment remain unavailable. Terrain and Rune support
-was added after this dated geometry experiment; see the native integration below. 42 mm launches remain refused until Heavy suppression
-observations are implemented. Adaptive armor remains in its default damage state.
+was added after this dated geometry experiment; see the native integration below. 42 mm launches were refused at that time because Heavy suppression
+was not implemented. Adaptive armor remains in its default damage state.
 
 ## Remaining geometry opportunities (2026-10-16)
 
@@ -1068,7 +1069,7 @@ remain separate. Defaults are HP chassis and cooling launcher. Existing performa
 selection commands use the shared choice names with the 2027 tables; selecting
 one changed component during Running locks that component, leaving the other
 available. Confirming both unchanged choices locks both. Combat launches,
-actual damage and kills grant XP, with Table 5-14 distribution for unidentified,
+actual damage and kills grant XP, with Table 5-15 distribution for unidentified,
 friendly or ineligible sources. Level-up adds the maximum-HP increase immediately;
 a capped Infantry stops collecting XP. Terrain/rune/dart XP awaits those systems.
 Sentry modes/postures and referee power/module enforcement are now native; see
@@ -1081,8 +1082,8 @@ including random speed variation, instead of the legacy 30 m/s configurable
 cap. Each accepted launch consumes allowance and adds heat. Cooling settles at 10 Hz.
 Exceeding the ordinary heat limit locks the launcher and blacks out the
 first-person scene until heat reaches zero; HUD, minimap and inspection camera
-remain available. **Permanent heat lock follows Figure 5-1's inclusive `>=`
-threshold**, as requested by the user, rather than the conflicting prose `>`.
+remain available. **Permanent heat lock needs heat above the threshold**
+(UC V1.1.0 Figure 5-1); heat equal to it does not lock the round.
 Heat, temporary/permanent overspeed and speed-module connectivity locks remain
 independent. Death resets heat, but never removes a round-long lock. Host cadence,
 weapon configuration and ownership checks still precede these rules.
@@ -1131,7 +1132,7 @@ unattributed contacts stay in history but do not invent enemy-hit attribution.
 Snapshots/checkpoints preserve these records, cooling state, choices, XP,
 respawn progress, delivery deadlines and per-robot service expiry (**protocol 55**).
 
-Continuous own Base/Vantage and exclusive Central Highland defense now apply to
+Continuous own Base/Vantage and Central Highland defense now apply to
 native damage. Fortress adds defense, cooling and reserve for the first eligible
 defender and 100% vulnerability for enemy activators until armor opens. Cooling
 and reserve use the **historical** maximum Base HP loss, including after repairs.
@@ -1173,7 +1174,7 @@ the old inspection labels were reversed. All footprints receive the normal
 loaded-field height calibration. Sequence observations use raw entries, without
 the two-second grace used for continuous field benefits.
 
-The native Rune implements §5.6.3, Figure 5-17 and Tables 5-22–24: accumulated
+The native Rune implements §5.6.3, Figure 5-17 and Tables 5-23–25: accumulated
 0/90 s Small and 180/255/330 s Big opportunities, 20 s attempts, five Small hits
 or five Big pairs, 2.5 s first-hit and optional 1 s bonus windows, ring-dependent
 attack/defense/cooling, 5–10-arm durations, detection shrinking and Rune XP.
@@ -1222,8 +1223,8 @@ for rules, simulator timing policies and deferred Heavy equipment consequences.
 ## Frozen adaptive armor (2026-10-18)
 
 Protocol **58** completes adaptive reinforcement damage for native physical
-armor hits. Referee-panel/console selection spends opportunities after ten enemy
-hits, freezes the center and selection-time area fraction, and applies half/raw/
+armor hits. Referee-panel/console selection spends opportunities once both teams
+have ten launches and ten hits since either side's armor last changed, freezes the center and selection-time area fraction, and applies half/raw/
 one-and-a-half damage inside/default/outside. Circle boundaries are inclusive,
 clipping does not resize the circle, and undefined selection-time statistics
 freeze default armor until reselection. Native source detector dimensions drive

@@ -11,7 +11,7 @@ pub mod coverage;
 mod performance;
 /// RMUC 2027 control and the native control/structure match subset.
 pub mod rmuc_2027;
-/// Standalone RMUL 2027 V1.0.0 3v3 and Infantry authorities.
+/// Standalone RMUL 2027 V1.1.0 3v3 and Infantry authorities.
 pub mod rmul_2027;
 mod state;
 pub use performance::*;

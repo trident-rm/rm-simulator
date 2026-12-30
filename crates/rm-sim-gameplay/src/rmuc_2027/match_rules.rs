@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! RMUC 2027 V1.0.0 combat/control subset (§§5.1–5.6, 5.8).
+//! RMUC 2027 V1.1.0 combat/control subset (§§5.1–5.6, 5.8).
 //! Contacts are external observations; no geometry, physics or wall clock lives here.
 use super::*;
 /// Native continuous field effects and read-only control diagnostics.
@@ -25,8 +25,8 @@ pub const COUNTDOWN_NS: u64 = 5_000_000_000;
 /// Precise competition and manual identity carried in checkpoints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ruleset {
-    /// RMUC 2027 rule manual V1.0.0 (2026-10-15), native combat/control subset.
-    Rmuc2027V1,
+    /// RMUC 2027 rule manual V1.1.0 (2026-12-30), native combat/control subset.
+    Rmuc2027V1_1,
 }
 /// Live phase; countdown duration is kept separately in [`Match`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +133,7 @@ pub struct Match {
     /// Purchased 42 mm rounds, capped at 100 per team (UC Table 5-7).
     #[serde(default)]
     pub purchased_heavy_rounds: [u32; 2],
-    /// Assembly-controlled Infantry level caps; initially five (Table 5-12).
+    /// Assembly-controlled Infantry level caps; initially five (Table 5-13).
     pub level_caps: [u8; 2],
     /// Button-driven assembly attempts and permanent progression, Red then Blue.
     pub assembly: [super::assembly::Assembly; 2],
@@ -151,8 +151,6 @@ pub struct Match {
     pub runes: [super::rune::Rune; 2],
     /// Robots in ascending id order, excluding departed players.
     pub robots: Vec<Robot>,
-    /// Central-highland mutual exclusion latch by original field side.
-    pub highland_team: [Option<Team>; 2],
     /// First own robot occupying each Fortress.
     pub fortress_robot: [Option<u32>; 2],
     /// Settled result, present only after finishing.
@@ -177,7 +175,7 @@ impl Match {
     /// ```
     pub fn new(direction: i8) -> Self {
         Self {
-            ruleset: Ruleset::Rmuc2027V1,
+            ruleset: Ruleset::Rmuc2027V1_1,
             phase: Phase::Idle,
             countdown_ns: 0,
             control: Control::new(),
@@ -200,7 +198,6 @@ impl Match {
             radar: Default::default(),
             runes: std::array::from_fn(|i| super::rune::Rune::new(direction, i as u64 + 1)),
             robots: vec![],
-            highland_team: [None; 2],
             fortress_robot: [None; 2],
             result: None,
         }
@@ -210,7 +207,7 @@ impl Match {
         self.control.snapshot().elapsed_ns
     }
     /// Register a prototype. Infantry uses HP-priority level one (200 HP,
-    /// UC Table 5-17); automatic Sentry defaults to 400 HP (UC Table 3-6).
+    /// UC Table 5-18); automatic Sentry defaults to 400 HP (UC Table 3-6).
     pub fn add_robot(&mut self, id: u32, team: Team, role: GroundRole) {
         self.robots.retain(|r| r.id != id);
         self.robots.push(Robot {
@@ -365,7 +362,7 @@ impl Match {
                         > u64::from(r.stats(self.elapsed_ns()).heat_limit) * 10
                         && !r.combat.overheated)
                     || (r.combat.heat_tenths
-                        >= u64::from(
+                        > u64::from(
                             r.stats(self.elapsed_ns()).heat_limit
                                 + if r.role == GroundRole::Heavy {
                                     200
@@ -441,10 +438,6 @@ impl Match {
             return false;
         }
         match point {
-            Point::Outpost => {
-                self.control.snapshot().territories[side.index()].control
-                    == ControlState::Full(r.team)
-            }
             Point::Fortress => {
                 let controller = self.control.snapshot().territories[side.index()]
                     .control
@@ -468,20 +461,6 @@ impl Match {
             .collect::<Vec<_>>();
         for side in Team::BOTH {
             let s = side.index();
-            let index = point_index(side, Point::CentralHighland);
-            if !self.highland_team[s].is_some_and(|team| {
-                self.robots
-                    .iter()
-                    .zip(&active)
-                    .any(|(r, a)| r.team == team && a[index])
-            }) {
-                self.highland_team[s] = self
-                    .robots
-                    .iter()
-                    .zip(&active)
-                    .find(|(_, a)| a[index])
-                    .map(|(r, _)| r.team);
-            }
             let index = point_index(side, Point::Fortress);
             if !self.fortress_robot[s].is_some_and(|id| {
                 self.robots
@@ -500,14 +479,13 @@ impl Match {
         // Arbitration only masks eligibility; keep the same allocation.
         for (r, a) in self.robots.iter().zip(&mut active) {
             for side in Team::BOTH {
-                a[point_index(side, Point::CentralHighland)] &=
-                    self.highland_team[side.index()] == Some(r.team);
                 a[point_index(side, Point::Fortress)] &=
                     r.team != side || self.fortress_robot[side.index()] == Some(r.id);
             }
         }
         for side in Team::BOTH {
-            for point in points() {
+            // The Fortress grants its own effects but controls no territory.
+            for point in [Point::Outpost, Point::CentralHighland, Point::Base] {
                 let i = point_index(side, point);
                 let teams = Team::BOTH.map(|team| {
                     self.robots
@@ -520,6 +498,7 @@ impl Match {
                     .expect("valid constituent point");
             }
         }
+        self.settle_suppression();
         active
     }
     /// Advance only explicit simulation time. Expiry boundaries split intervals
@@ -556,7 +535,7 @@ impl Match {
                 dt = dt.min(rune.boundary(now));
             }
             // A capture changes Outpost/Fortress eligibility immediately, even
-            // between score or combat settlements (UC Table 5-21, §5.6.4.9).
+            // between score or combat settlements (UC Table 5-22, §5.6.4.9).
             for territory in &self.control.snapshot().territories {
                 if territory.direction() == 1 {
                     dt = dt.min(CAPTURE_NS - territory.progress_ns);
@@ -704,7 +683,7 @@ impl Match {
             }
         }
     }
-    /// Current activation flags after eligibility and central-highland arbitration.
+    /// Current activation flags after eligibility and Fortress arbitration.
     pub fn activations(&mut self) -> Vec<(u32, [bool; 8])> {
         let resolved = self.resolve();
         self.robots
@@ -716,7 +695,7 @@ impl Match {
     /// Apply Table 5-2 structure and field-adjusted robot projectile damage. The caller
     /// supplies the target and caliber. With no coordinates this API uses default
     /// armor; physical callers use [`Match::armor_hit`] for adaptive regions.
-    /// Proxy Heavy supports direct 42 mm damage; suppression remains deferred.
+    /// Table 5-8 suppresses 42 mm damage at the moment of the hit (§5.6.4.1).
     pub fn hit(
         &mut self,
         target: crate::Target,
@@ -737,20 +716,19 @@ impl Match {
         if self.phase != Phase::Running {
             return 0;
         }
-        if caliber == crate::Caliber::Mm42
-            && !shooter.is_some_and(|id| {
+        if caliber == crate::Caliber::Mm42 {
+            self.settle_suppression();
+            if !shooter.is_some_and(|id| {
                 self.robots.iter().any(|r| {
                     r.id == id
                         && r.role == GroundRole::Heavy
                         && r.combat.heavy_installed
-                        && r.hp > 0
-                        && r.online
+                        && !r.combat.large_suppressed(self.elapsed_ns())
                 })
-            })
-        {
-            return 0;
+            }) {
+                return 0;
+            }
         }
-        // Proxy Heavy: direct 42 mm damage; suppression/buffer are deferred.
         let raw = if caliber == crate::Caliber::Mm42 {
             100
         } else {
@@ -1009,44 +987,53 @@ mod tests {
         );
     }
     #[test]
-    fn central_highland_is_mutually_exclusive_but_other_points_contest() {
+    fn both_teams_activate_central_highland_and_contest_its_territory() {
         let mut g = running();
         g.observe(2, Team::Blue, Point::CentralHighland, true);
         g.advance_ns(1);
         g.observe(1, Team::Blue, Point::CentralHighland, true);
         let active = g.activations();
-        assert!(!active[0].1[5]);
-        assert!(active[1].1[5]);
-        g.observe(1, Team::Blue, Point::Base, true);
-        g.observe(2, Team::Blue, Point::Base, true);
+        assert!(active[0].1[5] && active[1].1[5]);
+        for id in [1, 2] {
+            assert_eq!(g.field_effects(id).defense_pct, 25);
+        }
         g.advance_ns(SECOND);
-        assert_eq!(g.control.snapshot().territories[3].progress_ns, 0);
-        assert_eq!(
-            g.control.snapshot().territories[3].activations[0],
-            [true, true]
-        );
+        let territory = &g.control.snapshot().territories[1];
+        assert_eq!(territory.progress_ns, 0);
+        assert_eq!(territory.activations[1], [true, true]);
         g.robots[1].hp = 0;
-        g.advance_ns(1);
-        assert_eq!(g.highland_team[1], Some(Team::Red));
+        g.advance_ns(SECOND / 2);
+        assert_eq!(g.control.snapshot().territories[1].progress_ns, SECOND / 2);
         assert!(!g.activations()[1].1.iter().any(|a| *a));
     }
     #[test]
-    fn ineligible_outpost_and_early_enemy_fortress_cannot_capture() {
+    fn enemy_outpost_point_captures_without_granting_its_benefits() {
         let mut g = running();
-        hold(
-            &mut g,
-            &[
-                (1, Team::Blue, Point::Outpost),
-                (1, Team::Blue, Point::Fortress),
-            ],
-            10,
-        );
+        g.robots[0].combat.weakened = true;
+        hold(&mut g, &[(1, Team::Blue, Point::Outpost)], 1);
+        // Weak robots activate nothing, and an enemy Outpost cannot cure them.
+        assert!(g.robots[0].combat.weakened);
+        assert_eq!(g.control.snapshot().territories[1].progress_ns, 0);
+        g.robots[0].combat.weakened = false;
+        hold(&mut g, &[(1, Team::Blue, Point::Outpost)], 5);
         assert_eq!(
             g.control.snapshot().territories[1].control,
-            ControlState::Full(Team::Blue)
+            ControlState::Temporary(Team::Red)
         );
-        assert_eq!(g.control.snapshot().territories[3].progress_ns, 0);
-        assert!(!g.base_open[1]);
+        assert!(!g.zone_exchange_available(1)); // Needs full control.
+        g.validate().unwrap();
+    }
+    #[test]
+    fn fortress_activation_never_affects_the_base_territory() {
+        let mut g = running();
+        g.add_robot(3, Team::Red, GroundRole::Infantry);
+        g.advance_ns(THREE_MIN_NS);
+        hold(&mut g, &[(1, Team::Blue, Point::CentralHighland)], 5);
+        hold(&mut g, &[(3, Team::Blue, Point::Fortress)], 10);
+        assert!(g.base_open[1]);
+        let base = &g.control.snapshot().territories[3];
+        assert_eq!(base.control, ControlState::Full(Team::Blue));
+        assert_eq!((base.progress_ns, base.activations), (0, [[false; 2]; 2]));
     }
     #[test]
     fn opposing_fortress_opens_after_ten_seconds_and_stops_rotors() {
@@ -1075,7 +1062,7 @@ mod tests {
         assert!(g.base_open[1]);
     }
     #[test]
-    fn outpost_destruction_changes_full_to_temporary_then_absence_transfers() {
+    fn outpost_destruction_changes_full_to_temporary_then_activation_transfers() {
         let mut g = running();
         g.set_outpost_hp(Team::Red, 0);
         assert_eq!(
@@ -1083,7 +1070,12 @@ mod tests {
             ControlState::Temporary(Team::Red)
         );
         assert!(!g.control.base_protected(Team::Red));
-        g.advance_ns(5 * SECOND);
+        g.advance_ns(30 * SECOND);
+        assert_eq!(
+            g.control.snapshot().territories[0].control,
+            ControlState::Temporary(Team::Red)
+        );
+        hold(&mut g, &[(2, Team::Red, Point::Outpost)], 5);
         assert_eq!(
             g.control.snapshot().territories[0].control,
             ControlState::Full(Team::Blue)

@@ -149,7 +149,7 @@ pub enum RefereeCommand {
     StartAssembly {
         /// Team attempting assembly.
         team: Team,
-        /// Difficulty, 1–4 (UC Table 5-11).
+        /// Difficulty, 1–4 (UC Table 5-12).
         difficulty: u8,
     },
     /// Complete the team's virtual assembly before its deadline.
@@ -252,6 +252,12 @@ pub enum RefereeCommand {
         offline_armor: u8,
         /// Supercapacitor management connection.
         supercap_online: bool,
+    },
+    /// Spend a native 2027 Radar reinforcement opportunity to return one team's
+    /// armor to its default state (UC §5.2); referee proxy action.
+    RestoreDefaultArmor {
+        /// Team whose selected center is cleared.
+        team: Team,
     },
 }
 

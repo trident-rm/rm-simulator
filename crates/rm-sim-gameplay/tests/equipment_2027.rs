@@ -25,6 +25,7 @@ fn running() -> Match {
 fn outpost_destruction_rebuild_and_permanent_stop_match_live() {
     for side in Team::BOTH {
         let mut game = running();
+        game.add_robot(2, Team::Red, GroundRole::Infantry);
         game.advance_ns(2 * S);
         let mut control = game.control.clone();
         let mut hp = game.outpost_hp;
@@ -42,9 +43,18 @@ fn outpost_destruction_rebuild_and_permanent_stop_match_live() {
         Outposts::new(&mut control, &mut hp, &mut stopped).set_hp(side, 1000);
         game.set_outpost_hp(side, 1000);
         assert_eq!(hp[side.index()], 0);
+        // Table 5-22: the opponent must activate a constituent point for 5 s.
+        let opponent = side.other();
+        control
+            .set_activation(side, Point::Outpost, Team::BOTH.map(|t| t == opponent))
+            .unwrap();
         let events = control.advance_ns(CAPTURE_NS);
         Outposts::new(&mut control, &mut hp, &mut stopped).apply_events(&events);
-        game.advance_ns(CAPTURE_NS);
+        let id = game.robots.iter().find(|r| r.team == opponent).unwrap().id;
+        for _ in 0..5 {
+            game.observe(id, side, Point::Outpost, true);
+            game.advance_ns(CAPTURE_NS / 5);
+        }
         assert_eq!(control, game.control);
         assert_eq!(hp, game.outpost_hp);
         assert_eq!(hp[side.index()], 500);

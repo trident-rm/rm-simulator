@@ -492,7 +492,7 @@ impl Field {
     }
     /// Buy one pilot ammunition unit during a round. A 17 mm
     /// robot gets ten zone rounds or 100 remote rounds with six-second delivery
-    /// (Tables 5-7–5-9).
+    /// (Tables 5-7 and 5-9–5-10).
     pub fn buy_ammo(&mut self, chassis: u32, caliber: Caliber) -> Result<(), FieldError> {
         if let Some(state) = self.authority.rmuc_mut() {
             let heavy =
@@ -756,9 +756,10 @@ impl Field {
         Ok(())
     }
     /// Install a source Hero practice chassis on an eligible native Heavy.
-    /// RMUC conversion bypasses workbench installation and confirmation.
+    /// RMUC conversion bypasses workbench installation but needs launcher
+    /// permission and an online speed module (UC §5.7.1).
     /// RMUL requires a parked chassis at its practice workbench; upgraded
-    /// properties remain locked until the confirmation shot.
+    /// properties apply once its speed module is online (UL §3.3.6).
     pub fn convert_heavy_to_hero(&mut self, id: u32) -> Result<(), FieldError> {
         if self.authority.rmul().is_some() {
             return self.convert_rmul_heavy(id);
@@ -780,6 +781,11 @@ impl Field {
         }
         if robot.combat.heavy_installed {
             return Err(FieldError::Referee("Heavy already converted"));
+        }
+        if !robot.combat.speed_module_online {
+            return Err(FieldError::Referee(
+                "Heavy installation needs its 42 mm speed module online",
+            ));
         }
         if self
             .assemblies
@@ -944,6 +950,10 @@ impl Field {
                     .game
                     .select_reinforcement(referee::game_team(team), center_um)
                     .map_err(FieldError::Referee)?,
+                RefereeCommand::RestoreDefaultArmor { team } => state
+                    .game
+                    .restore_default_armor(referee::game_team(team))
+                    .map_err(FieldError::Referee)?,
                 RefereeCommand::StartAssembly { team, difficulty } => state
                     .game
                     .start_assembly(referee::game_team(team), difficulty)
@@ -1070,7 +1080,7 @@ impl Field {
                         .ok_or(FieldError::Referee("unknown Radar target"))?
                         .pose
                         .translation_m;
-                    // Compare integer millimetres at exact Table 5-29 boundaries.
+                    // Compare integer millimetres at exact Table 5-30 boundaries.
                     let reported = position_m.map(|v| (v * 1000.).round() as i32);
                     let actual = [actual[0], actual[1]].map(|v| (v * 1000.).round() as i32);
                     let error2 = (0..2)

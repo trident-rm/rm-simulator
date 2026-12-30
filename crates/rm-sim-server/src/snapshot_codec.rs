@@ -1669,7 +1669,8 @@ mod tests {
             game.advance_ns(60_000_000_000);
             game.adaptive.launches = [20; 2];
             for team in Team::BOTH {
-                for i in 0..10 {
+                for i in 0..20 {
+                    let team = if i < 10 { team } else { team.other() };
                     game.adaptive.impacts.push(Impact {
                         time_ns: game.elapsed_ns(),
                         attacker: Some(team),
@@ -1682,6 +1683,7 @@ mod tests {
                     });
                 }
                 game.select_reinforcement(team, [45_000, 44_000]).unwrap();
+                game.adaptive.launches = [40; 2];
             }
             game.validate().unwrap();
         }

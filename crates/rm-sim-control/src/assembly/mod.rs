@@ -256,7 +256,7 @@ impl Rig {
                     DQuat::from_mat3(&rotation),
                 ),
             );
-            // Table 5-10 is a bounding domain, not a guarantee that a pose is legal.
+            // Table 5-11 is a bounding domain, not a guarantee that a pose is legal.
             let placement = compose(
                 inverse(config.assembly_frame),
                 compose(goal, inverse(config.core.tool)),

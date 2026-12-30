@@ -36,7 +36,7 @@ pub struct Assembly {
     pub deadline_ns: u64,
     /// Completed attempts per difficulty; level four may succeed only once.
     pub completions: [u32; 4],
-    /// Accumulated income per ten seconds, UC Table 5-12.
+    /// Accumulated income per ten seconds, UC Table 5-13.
     pub income_per_10s: u32,
 }
 impl Default for Assembly {
@@ -56,7 +56,7 @@ impl Assembly {
     pub fn highest(&self) -> u8 {
         self.completions.iter().take_while(|&&n| n > 0).count() as u8
     }
-    /// Team Infantry level cap after completed assembly, UC Table 5-12.
+    /// Team Infantry level cap after completed assembly, UC Table 5-13.
     pub fn level_cap(&self) -> u8 {
         match self.highest() {
             0 | 1 => 5,
@@ -64,7 +64,7 @@ impl Assembly {
             _ => 10,
         }
     }
-    /// Permanent strongest defense percentage, UC Table 5-12.
+    /// Permanent strongest defense percentage, UC Table 5-13.
     pub fn defense_pct(&self) -> u32 {
         match self.highest() {
             4 => 50,
@@ -112,7 +112,7 @@ impl Assembly {
     }
 }
 impl Match {
-    /// Start a virtual positioned-core attempt, respecting Table 5-11 and shared cores.
+    /// Start a virtual positioned-core attempt, respecting Table 5-12 and shared cores.
     /// No robot, RFID contact or manipulation is required in this prototype.
     ///
     /// ```

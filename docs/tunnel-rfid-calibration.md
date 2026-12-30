@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 hxyulin <hxyulin@proton.me> -->
 # Tunnel RFID calibration
 
-Native nine-card tunnel sequences use UC §5.6.4.5/Table 5-27, independently of
+Native nine-card tunnel sequences use UC §5.6.4.5/Table 5-28, independently of
 navigation staging points. The original Figure 5-23 registration put Highland
 pads on diagonal lines that did not match the installed field's straight lanes.
 `server::zone_catalog` now aligns them to the source-derived Low package, source

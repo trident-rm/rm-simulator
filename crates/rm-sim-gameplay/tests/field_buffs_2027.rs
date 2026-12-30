@@ -24,6 +24,14 @@ fn activate(g: &mut Match, id: u32, side: Team, point: Point) {
     g.advance_ns(0);
 }
 
+// Table 5-22: a destroyed Outpost transfers after five seconds of activation.
+fn capture_outpost(g: &mut Match, id: u32, side: Team) {
+    for _ in 0..5 {
+        g.observe(id, side, Point::Outpost, true);
+        g.advance_ns(CAPTURE_NS / 5);
+    }
+}
+
 #[test]
 fn base_vantage_and_highland_defense_use_strongest_source_and_exact_expiry() {
     for team in Team::BOTH {
@@ -52,20 +60,15 @@ fn base_vantage_and_highland_defense_use_strongest_source_and_exact_expiry() {
 }
 
 #[test]
-fn highland_defense_follows_exclusive_latch_not_raw_contacts() {
+fn highland_defense_applies_to_both_teams_at_once() {
     let mut g = running(Team::Red);
     activate(&mut g, 2, Team::Blue, Point::CentralHighland);
     activate(&mut g, 1, Team::Blue, Point::CentralHighland);
-    assert_eq!(g.field_effects(1).defense_pct, 0);
-    assert_eq!(g.field_effects(2).defense_pct, 25);
-    assert_eq!(
-        g.control_diagnostics()[0].points[5].status,
-        Activation::HighlandHeld
-    );
-    g.robots[1].online = false;
-    g.robots[1].combat.power.modules.main_online = false;
-    g.advance_ns(0);
     assert_eq!(g.field_effects(1).defense_pct, 25);
+    assert_eq!(g.field_effects(2).defense_pct, 25);
+    for robot in g.control_diagnostics() {
+        assert_eq!(robot.points[5].status, Activation::Active);
+    }
 }
 
 #[test]
@@ -74,7 +77,7 @@ fn fortress_uses_historical_deficit_and_shared_reserve_before_personal_allowance
         let mut g = running(team);
         g.add_robot(3, team, GroundRole::Sentry);
         g.set_outpost_hp(team, 0);
-        g.advance_ns(CAPTURE_NS);
+        capture_outpost(&mut g, 2, team);
         g.set_base_hp(team, 4000);
         g.set_base_hp(team, 10000);
         activate(&mut g, 1, team, Point::Fortress);
@@ -138,6 +141,7 @@ fn enemy_fortress_vulnerability_combines_with_defense_and_ends_on_opening() {
         let side = team.other();
         let mut g = running(team);
         g.set_outpost_hp(side, 0);
+        capture_outpost(&mut g, 1, side);
         g.advance_ns(THREE_MIN_NS);
         activate(&mut g, 1, side, Point::Fortress);
         assert_eq!(g.field_effects(1).vulnerability_pct, 100);
@@ -163,13 +167,13 @@ fn diagnostics_explain_blocks_without_changing_authority() {
     let before = g.clone();
     let diagnostics = g.control_diagnostics();
     assert_eq!(g, before);
-    assert_eq!(diagnostics[0].points[4].status, Activation::OutpostNotFull);
+    assert_eq!(diagnostics[0].points[4].status, Activation::Active);
     assert_eq!(
         diagnostics[0].points[7].status,
         Activation::FortressDisabled
     );
     g.set_outpost_hp(Team::Blue, 0);
-    g.advance_ns(CAPTURE_NS);
+    capture_outpost(&mut g, 1, Team::Blue);
     activate(&mut g, 1, Team::Blue, Point::Fortress);
     assert_eq!(
         g.control_diagnostics()[0].points[7].status,

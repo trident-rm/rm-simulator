@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 hxyulin <hxyulin@proton.me> -->
 # rm-sim-gameplay
 
-Deterministic RMUC and RMUL 2027 V1.0.0 rules without physics, CAD, networking, rendering
+Deterministic RMUC and RMUL 2027 V1.1.0 rules without physics, CAD, networking, rendering
 or host time. `rmuc_2027::match_rules::Match` owns RMUC authority;
 `rmul_2027::Match` owns separate 3v3 and Infantry 1v1 authorities. Callers
 supply observations and explicit nanosecond durations.

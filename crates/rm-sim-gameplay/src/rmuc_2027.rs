@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! RMUC 2027 V1.0.0 battlefield control (§5.6.2, Tables 5-20–5-21).
+//! RMUC 2027 V1.1.0 battlefield control (§5.6.2, Tables 5-21–5-22).
 //!
 //! This independent component does not enable a complete 2027 [`crate::Game`].
 //! Callers report eligible, already resolved zone activations, including §5.6.4's
@@ -9,8 +9,9 @@
 //! the caller's tick rate. Capture transitions settle before score awards at the
 //! same timestamp; observations submitted afterward affect only future time.
 //!
-//! Table 5-21's temporary-control recovery runs when its controller is absent,
-//! even if neither team activates a point. Both teams present pause all progress.
+//! Table 5-22's temporary-control recovery needs the other team to activate a
+//! constituent point for five seconds; mere absence of the controller only rolls
+//! partial recovery back. Both teams present pause all progress.
 //! An outpost's physical owner remains distinct from its territory controller.
 //! Scoring counts temporary and full control, the user-selected interpretation
 //! of §5.6.2. Base protection still requires full control (§5.6.1).
@@ -19,7 +20,7 @@
 pub mod adaptive;
 /// Button-driven assembly progression and shared-core arbitration.
 pub mod assembly;
-/// Seeded equipment-local assembly poses and spherical orientation (Table 5-10).
+/// Seeded equipment-local assembly poses and spherical orientation (Table 5-11).
 pub mod assembly_pose;
 pub mod combat;
 /// Borrowed native Outpost and Base transitions, without a second match authority.
@@ -37,7 +38,7 @@ pub mod terrain;
 use crate::Team;
 use serde::{Deserialize, Serialize};
 
-/// UC §5.6.2, Table 5-21: occupation or absence needed for a transition, 5 s.
+/// UC §5.6.2, Table 5-22: continuous activation needed for a transition, 5 s.
 pub const CAPTURE_NS: u64 = 5_000_000_000;
 /// UC §5.6.2: control points settle once per second.
 pub const SCORE_PERIOD_NS: u64 = 1_000_000_000;
@@ -53,9 +54,9 @@ pub enum Territory {
     RedOutpost,
     /// Outpost and central-highland points initially on Blue's side.
     BlueOutpost,
-    /// Base and Fortress points initially on Red's side.
+    /// Base point initially on Red's side.
     RedBase,
-    /// Base and Fortress points initially on Blue's side.
+    /// Base point initially on Blue's side.
     BlueBase,
 }
 
@@ -91,40 +92,41 @@ impl Territory {
     }
 }
 
-/// Constituent buff point, scoped to its original field side (UC Table 5-20).
+/// RFID buff point, scoped to its original field side. All but the Fortress
+/// constitute a territory (UC Table 5-21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Point {
     /// Outpost buff point, first slot of an outpost territory.
     Outpost,
     /// Central-highland point, second slot of an outpost territory.
     CentralHighland,
-    /// Base buff point, first slot of a base territory.
+    /// Base buff point, the only constituent of a base territory.
     Base,
-    /// Fortress point, second slot of a base territory.
+    /// Fortress point; it grants its own effects and never affects territory.
     Fortress,
 }
 
 impl Point {
-    fn location(self, side: Team) -> (Territory, usize) {
-        match (self, side) {
+    /// Territory and activation slot, or None for the Fortress (Table 5-21).
+    fn location(self, side: Team) -> Option<(Territory, usize)> {
+        Some(match (self, side) {
             (Self::Outpost, Team::Red) => (Territory::RedOutpost, 0),
             (Self::Outpost, Team::Blue) => (Territory::BlueOutpost, 0),
             (Self::CentralHighland, Team::Red) => (Territory::RedOutpost, 1),
             (Self::CentralHighland, Team::Blue) => (Territory::BlueOutpost, 1),
             (Self::Base, Team::Red) => (Territory::RedBase, 0),
             (Self::Base, Team::Blue) => (Territory::BlueBase, 0),
-            (Self::Fortress, Team::Red) => (Territory::RedBase, 1),
-            (Self::Fortress, Team::Blue) => (Territory::BlueBase, 1),
-        }
+            (Self::Fortress, _) => return None,
+        })
     }
 }
 
-/// The controller and strength of a territory (UC Table 5-21).
+/// The controller and strength of a territory (UC Tables 5-21–5-22).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlState {
     /// Full control; either team for an outpost, initial owner only for a base.
     Full(Team),
-    /// Temporary control, which can revert after the controller's absence.
+    /// Temporary control, held until the other team completes a transition.
     Temporary(Team),
 }
 
@@ -146,7 +148,7 @@ pub struct TerritoryState {
     /// Always less than [`CAPTURE_NS`] in a valid snapshot.
     pub progress_ns: u64,
     /// Eligible activations by constituent point, then team (Red, Blue).
-    /// Slots are Outpost/CentralHighland or Base/Fortress per territory kind.
+    /// Slots are Outpost/CentralHighland; base territories use only slot zero.
     pub activations: [[bool; 2]; 2],
 }
 
@@ -157,17 +159,13 @@ impl TerritoryState {
 
     // +1 advances the pending transition, -1 rolls it back, 0 contests/holds.
     fn direction(&self) -> i8 {
+        // Table 5-22 treats full and temporary control alike: only the other
+        // team's uncontested activation makes progress.
         let controller = self.control.team();
-        let own = self.active(controller);
-        let other = self.active(controller.other());
-        if own && other {
-            0
-        } else {
-            match self.control {
-                ControlState::Full(_) if other => 1,
-                ControlState::Temporary(_) if !own => 1,
-                _ => -1,
-            }
+        match (self.active(controller), self.active(controller.other())) {
+            (true, true) => 0,
+            (false, true) => 1,
+            (_, false) => -1,
         }
     }
 }
@@ -206,7 +204,7 @@ pub struct Event {
 /// Changes consumed by the native match adapter, in deterministic order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
-    /// A territory completed an occupation, absence or destruction transition.
+    /// A territory completed an activation or destruction transition.
     ControlChanged {
         /// Original field location.
         territory: Territory,
@@ -245,6 +243,9 @@ pub enum Error {
     /// Snapshot time, progress, score or ownership violates component invariants.
     #[error("invalid RMUC 2027 control snapshot")]
     InvalidSnapshot,
+    /// The Fortress is not part of any territory (UC Table 5-21).
+    #[error("the Fortress does not constitute an RMUC 2027 territory")]
+    NotConstituent,
 }
 
 /// Deterministic UC territory state machine, independent of the 2026 engine.
@@ -315,6 +316,7 @@ impl Control {
         for territory in Territory::ALL {
             let entry = &state.territories[territory.index()];
             if entry.progress_ns >= CAPTURE_NS
+                || (!territory.is_outpost() && entry.activations[1] != [false; 2])
                 || (!territory.is_outpost()
                     && entry.control != ControlState::Full(territory.initial_team())
                     && entry.control != ControlState::Temporary(territory.initial_team().other()))
@@ -338,6 +340,7 @@ impl Control {
     /// Replace both teams' resolved activation at one point at the current time.
     /// The aggregate is team presence, not robot count. The caller handles alive,
     /// weak, disabled-zone and contact-expiry eligibility before reporting it.
+    /// The Fortress is rejected because it no longer constitutes a territory.
     pub fn set_activation(
         &mut self,
         side: Team,
@@ -345,12 +348,12 @@ impl Control {
         teams: [bool; 2],
     ) -> Result<(), Error> {
         self.require_running()?;
-        let (territory, slot) = point.location(side);
+        let (territory, slot) = point.location(side).ok_or(Error::NotConstituent)?;
         self.state.territories[territory.index()].activations[slot] = teams;
         Ok(())
     }
 
-    /// Report one authoritative physical outpost destruction (UC Table 5-21).
+    /// Report one authoritative physical outpost destruction (UC Table 5-22).
     /// Full control becomes temporary for the same team; temporary control
     /// becomes full for its controller. A transfer rebuilds for the new team.
     /// This observes destruction; projectile damage and HP are not simulated here.
@@ -517,17 +520,12 @@ mod tests {
 
     #[test]
     fn either_constituent_point_captures_at_exactly_five_seconds() {
-        for point in [
-            Point::Outpost,
-            Point::CentralHighland,
-            Point::Base,
-            Point::Fortress,
-        ] {
+        for point in [Point::Outpost, Point::CentralHighland, Point::Base] {
             let mut control = Control::new();
             control
                 .set_activation(Team::Blue, point, [true, false])
                 .unwrap();
-            let territory = point.location(Team::Blue).0;
+            let territory = point.location(Team::Blue).unwrap().0;
             control.advance_ns(CAPTURE_NS - 1);
             assert_eq!(
                 state(&control, territory).control,
@@ -580,75 +578,79 @@ mod tests {
     }
 
     #[test]
-    fn contest_across_different_points_pauses_capture_and_recovery() {
+    fn fortress_activation_is_rejected_without_touching_the_base_territory() {
         let mut control = Control::new();
-        control
-            .set_activation(Team::Blue, Point::Outpost, [true, false])
-            .unwrap();
+        for side in Team::BOTH {
+            assert_eq!(
+                control.set_activation(side, Point::Fortress, [true; 2]),
+                Err(Error::NotConstituent)
+            );
+        }
+        assert_eq!(control, Control::new());
+    }
+
+    #[test]
+    fn contest_across_different_points_pauses_capture_and_recovery() {
+        let blue = Territory::BlueOutpost;
+        let mut control = Control::new();
+        let set = |c: &mut Control, point, teams| {
+            c.set_activation(Team::Blue, point, teams).unwrap();
+        };
+        set(&mut control, Point::Outpost, [true, false]);
         control.advance_ns(2 * SCORE_PERIOD_NS);
-        control
-            .set_activation(Team::Blue, Point::CentralHighland, [false, true])
-            .unwrap();
+        set(&mut control, Point::CentralHighland, [false, true]);
         control.advance_ns(8 * SCORE_PERIOD_NS);
-        assert_eq!(
-            state(&control, Territory::BlueOutpost).progress_ns,
-            2 * SCORE_PERIOD_NS
-        );
-        control
-            .set_activation(Team::Blue, Point::CentralHighland, [false, false])
-            .unwrap();
+        assert_eq!(state(&control, blue).progress_ns, 2 * SCORE_PERIOD_NS);
+        set(&mut control, Point::CentralHighland, [false; 2]);
         control.advance_ns(3 * SCORE_PERIOD_NS);
-        control
-            .set_activation(Team::Blue, Point::Outpost, [false, false])
-            .unwrap();
-        control.advance_ns(2 * SCORE_PERIOD_NS);
-        control
-            .set_activation(Team::Blue, Point::Outpost, [true, false])
-            .unwrap();
-        control
-            .set_activation(Team::Blue, Point::CentralHighland, [false, true])
-            .unwrap();
-        control.advance_ns(8 * SCORE_PERIOD_NS);
         assert_eq!(
-            state(&control, Territory::BlueOutpost).progress_ns,
-            2 * SCORE_PERIOD_NS
+            state(&control, blue).control,
+            ControlState::Temporary(Team::Red)
         );
+        // Blue recovers for two seconds, then Red contests from the other point.
+        set(&mut control, Point::Outpost, [false; 2]);
+        set(&mut control, Point::CentralHighland, [false, true]);
+        control.advance_ns(2 * SCORE_PERIOD_NS);
+        set(&mut control, Point::Outpost, [true, false]);
+        control.advance_ns(8 * SCORE_PERIOD_NS);
+        assert_eq!(state(&control, blue).progress_ns, 2 * SCORE_PERIOD_NS);
         assert_eq!(
-            state(&control, Territory::BlueOutpost).control,
+            state(&control, blue).control,
             ControlState::Temporary(Team::Red)
         );
     }
 
     #[test]
-    fn temporary_absence_recovers_with_no_robot_present_and_can_roll_back() {
+    fn temporary_control_outlasts_absence_and_needs_five_active_seconds_to_recover() {
+        let base = Territory::BlueBase;
         let mut control = Control::new();
-        control
-            .set_activation(Team::Blue, Point::Base, [true, false])
-            .unwrap();
+        let set = |c: &mut Control, teams| {
+            c.set_activation(Team::Blue, Point::Base, teams).unwrap();
+        };
+        set(&mut control, [true, false]);
         control.advance_ns(CAPTURE_NS);
-        control
-            .set_activation(Team::Blue, Point::Base, [false, false])
-            .unwrap();
-        control.advance_ns(3 * SCORE_PERIOD_NS);
-        control
-            .set_activation(Team::Blue, Point::Fortress, [true, false])
-            .unwrap();
-        control.advance_ns(SCORE_PERIOD_NS);
+        set(&mut control, [false; 2]);
+        control.advance_ns(60 * SCORE_PERIOD_NS);
         assert_eq!(
-            state(&control, Territory::BlueBase).progress_ns,
-            2 * SCORE_PERIOD_NS
+            state(&control, base).control,
+            ControlState::Temporary(Team::Red)
         );
-        control
-            .set_activation(Team::Blue, Point::Fortress, [false, false])
-            .unwrap();
+        assert_eq!(state(&control, base).progress_ns, 0);
+        // Interrupted recovery rolls back at the rate it accumulated.
+        set(&mut control, [false, true]);
+        control.advance_ns(3 * SCORE_PERIOD_NS);
+        set(&mut control, [false; 2]);
+        control.advance_ns(SCORE_PERIOD_NS);
+        assert_eq!(state(&control, base).progress_ns, 2 * SCORE_PERIOD_NS);
+        set(&mut control, [false, true]);
         control.advance_ns(3 * SCORE_PERIOD_NS - 1);
         assert_eq!(
-            state(&control, Territory::BlueBase).control,
+            state(&control, base).control,
             ControlState::Temporary(Team::Red)
         );
         control.advance_ns(1);
         assert_eq!(
-            state(&control, Territory::BlueBase).control,
+            state(&control, base).control,
             ControlState::Full(Team::Blue)
         );
     }
@@ -679,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn fully_owned_outpost_destruction_demotes_then_transfers_on_absence() {
+    fn fully_owned_outpost_destruction_demotes_until_the_opponent_activates() {
         let mut control = Control::new();
         let events = control.outpost_destroyed(Team::Blue).unwrap();
         assert_eq!(events.len(), 1);
@@ -695,6 +697,16 @@ mod tests {
             Err(Error::AlreadyDestroyed)
         );
         assert_eq!(control, before);
+        // An unattended destroyed outpost stays with its temporary controller.
+        control.advance_ns(30 * SCORE_PERIOD_NS);
+        assert_eq!(
+            state(&control, Territory::BlueOutpost).control,
+            ControlState::Temporary(Team::Blue)
+        );
+        assert!(!control.snapshot().outposts[1].alive);
+        control
+            .set_activation(Team::Blue, Point::CentralHighland, [true, false])
+            .unwrap();
         let events = control.advance_ns(CAPTURE_NS);
         assert_eq!(
             state(&control, Territory::BlueOutpost).control,
@@ -764,14 +776,14 @@ mod tests {
     }
 
     #[test]
-    fn occupation_then_retreat_does_not_rebuild_an_undestroyed_outpost() {
+    fn occupation_then_recovery_does_not_rebuild_an_undestroyed_outpost() {
         let mut control = Control::new();
         control
             .set_activation(Team::Blue, Point::Outpost, [true, false])
             .unwrap();
         control.advance_ns(CAPTURE_NS);
         control
-            .set_activation(Team::Blue, Point::Outpost, [false, false])
+            .set_activation(Team::Blue, Point::Outpost, [false, true])
             .unwrap();
         let events = control.advance_ns(CAPTURE_NS);
         assert!(control.base_protected(Team::Blue));
@@ -789,7 +801,7 @@ mod tests {
             .set_activation(Team::Blue, Point::Outpost, [true, false])
             .unwrap();
         coarse
-            .set_activation(Team::Red, Point::Fortress, [false, true])
+            .set_activation(Team::Red, Point::Base, [false, true])
             .unwrap();
         let mut fine = coarse.clone();
         let expected = coarse.advance_ns(13_123_456_789);
@@ -801,13 +813,13 @@ mod tests {
         }
         assert_eq!(coarse, fine);
         assert_eq!(expected, actual);
-        // Repeat across capture, destruction, rebuild and absence recovery.
+        // Repeat across capture, destruction, rebuild and activated recovery.
         coarse.outpost_destroyed(Team::Blue).unwrap();
         fine.outpost_destroyed(Team::Blue).unwrap();
         coarse
-            .set_activation(Team::Red, Point::Fortress, [false, false])
+            .set_activation(Team::Red, Point::Base, [true, false])
             .unwrap();
-        fine.set_activation(Team::Red, Point::Fortress, [false, false])
+        fine.set_activation(Team::Red, Point::Base, [true, false])
             .unwrap();
         let expected = coarse.advance_ns(12 * SCORE_PERIOD_NS);
         let mut actual = Vec::new();
@@ -825,15 +837,15 @@ mod tests {
             .set_activation(Team::Blue, Point::CentralHighland, [true, false])
             .unwrap();
         control
-            .set_activation(Team::Red, Point::Fortress, [false, true])
+            .set_activation(Team::Red, Point::Base, [false, true])
             .unwrap();
         control.advance_ns(CAPTURE_NS + SCORE_PERIOD_NS);
         assert_eq!(control.snapshot().points, [2, 6]);
         control
-            .set_activation(Team::Blue, Point::CentralHighland, [false, false])
+            .set_activation(Team::Blue, Point::CentralHighland, [false, true])
             .unwrap();
         control
-            .set_activation(Team::Red, Point::Fortress, [false, false])
+            .set_activation(Team::Red, Point::Base, [true, false])
             .unwrap();
         control.advance_ns(CAPTURE_NS);
         assert_eq!(control.snapshot().points, [6, 18]);
@@ -867,7 +879,7 @@ mod tests {
     #[test]
     fn invalid_restores_cannot_grant_enemy_full_base_control_or_break_progress() {
         let initial = Control::new().snapshot().clone();
-        for invalid in 0..7 {
+        for invalid in 0..8 {
             let mut snapshot = initial.clone();
             match invalid {
                 0 => snapshot.elapsed_ns = ROUND_NS + 1,
@@ -879,7 +891,8 @@ mod tests {
                     snapshot.territories[0].control = ControlState::Temporary(Team::Blue);
                     snapshot.outposts[0].alive = false;
                 }
-                _ => snapshot.points = [1, 0],
+                6 => snapshot.points = [1, 0],
+                _ => snapshot.territories[2].activations[1] = [true, false],
             }
             assert_eq!(Control::restore(snapshot), Err(Error::InvalidSnapshot));
         }

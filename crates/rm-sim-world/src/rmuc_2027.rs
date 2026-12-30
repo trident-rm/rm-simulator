@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Geometry adapter for the RMUC 2027 V1.0.0 control/structure match subset.
+//! Geometry adapter for the RMUC 2027 V1.1.0 control/structure match subset.
 pub use crate::gameplay::rmuc_2027::{Point, match_rules};
 use crate::{ArmorTarget, Pose, TargetFace, Team};
 use serde::{Deserialize, Serialize};
@@ -601,6 +601,11 @@ mod tests {
         g.advance_ns(COUNTDOWN_NS + 299_000_000_000);
         assert!(!g.heavy_unlocked(crate::gameplay::Team::Red));
         g.advance_ns(1_000_000_000);
+        // UC §5.7.1: permission alone does not install without the speed module.
+        g.robots[0].combat.speed_module_online = false;
+        assert!(f.convert_heavy_to_hero(id).is_err());
+        let g = &mut f.authority.rmuc_mut().unwrap().game;
+        g.robots[0].combat.speed_module_online = true;
         let before = f.snapshot().chassis[0].clone();
         f.convert_heavy_to_hero(id).unwrap();
         assert!(f.convert_heavy_to_hero(id).is_err());
@@ -1006,6 +1011,12 @@ mod tests {
             game.validate().unwrap();
         }
         assert_eq!(f.rmuc_2027(), restored.rmuc_2027());
+        let restore = RefereeCommand::RestoreDefaultArmor { team: Team::Red };
+        assert!(f.referee_command(restore).is_err()); // No opportunity left.
+        let g = &mut f.authority.rmuc_mut().unwrap().game;
+        g.adaptive.opportunities[0] = 1;
+        f.referee_command(restore).unwrap();
+        assert_eq!(f.rmuc_2027().unwrap().game.adaptive.selected, [None, None]);
     }
     #[test]
     fn source_detector_rectangle_and_flat_damage_survive_physical_hits() {

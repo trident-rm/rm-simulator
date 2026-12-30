@@ -60,6 +60,10 @@ fn prerequisites_spending_and_rejection_preserve_state() {
     assert!(g.select_reinforcement(Team::Red, [45_000, 44_000]).is_err());
     assert_eq!(g, before);
     populate(&mut g, Team::Red);
+    let before = g.clone();
+    assert!(g.select_reinforcement(Team::Red, [45_000, 44_000]).is_err());
+    assert_eq!(g, before); // Both teams need ten hits.
+    populate(&mut g, Team::Blue);
     g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
     assert_eq!(g.adaptive.opportunities, [0, 1]);
     assert_eq!(g.adaptive.selections, [1, 0]);
@@ -80,8 +84,11 @@ fn area_is_frozen_until_another_selection_and_history_is_immutable() {
     assert_eq!(g.armor_hit(hit.clone(), Some(2), Caliber::Mm17), 10);
     let past = g.adaptive.impacts.last().unwrap().clone();
     g.adaptive.launches[0] *= 10;
-    assert!(g.adaptive.area_share(Team::Red).unwrap() < 0.05);
     g.advance_ns(60 * S);
+    populate(&mut g, Team::Red);
+    populate(&mut g, Team::Blue);
+    g.adaptive.launches[1] += 10;
+    assert!(g.adaptive.area_share(Team::Red).unwrap() < 0.1);
     assert_eq!(g.adaptive.selected[0].as_ref(), Some(&selection));
     assert_eq!(g.armor_hit(hit, Some(2), Caliber::Mm17), 10);
     let new_share = (g.adaptive.area_share(Team::Red).unwrap() * 1e9).round() as u32;
@@ -95,35 +102,71 @@ fn area_is_frozen_until_another_selection_and_history_is_immutable() {
     g.validate().unwrap();
 }
 #[test]
-fn undefined_selection_freezes_default_even_after_statistics_become_defined() {
-    let mut g = running();
-    populate(&mut g, Team::Red);
+fn any_armor_change_restarts_both_teams_trigger_counts() {
+    for changing in Team::BOTH {
+        let mut g = ready();
+        g.advance_ns(60 * S);
+        g.select_reinforcement(changing, [45_000, 44_000]).unwrap();
+        for team in Team::BOTH {
+            assert_eq!(g.adaptive.trigger_counts(team), [0, 0]);
+            assert!(g.select_reinforcement(team, [0, 0]).is_err());
+        }
+        for team in Team::BOTH {
+            populate(&mut g, team);
+        }
+        g.adaptive.launches = [30, 29];
+        assert!(g.select_reinforcement(changing, [0, 0]).is_err());
+        g.adaptive.launches = [30, 30];
+        g.select_reinforcement(changing.other(), [0, 0]).unwrap();
+        g.validate().unwrap();
+    }
+}
+#[test]
+fn spread_counts_hits_since_the_opponents_change_but_hit_rate_counts_the_round() {
+    let mut g = ready();
+    let initial = g.adaptive.accuracy(Team::Red).unwrap();
+    assert!((initial.spread_m - 0.01).abs() < 1e-12);
+    // Red's own change does not restart the window over Blue's armor.
     g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
-    assert_eq!(
-        g.adaptive.selected[0].as_ref().unwrap().area_share_ppb,
-        None
-    );
-    populate(&mut g, Team::Blue);
-    assert!(g.adaptive.area_share(Team::Red).is_ok());
-    assert_eq!(
+    assert_eq!(g.adaptive.accuracy(Team::Red).unwrap(), initial);
+    assert!(g.adaptive.accuracy(Team::Blue).is_err());
+    for x in [40_000, 80_000] {
         g.armor_hit(
-            impact(Target::Outpost(Team::Red), [45_000, 44_000]),
+            impact(Target::Base(Team::Red), [x, 20_000]),
             Some(2),
-            Caliber::Mm17
-        ),
-        20
-    );
-    assert_eq!(g.adaptive.impacts.last().unwrap().region, Region::Default);
+            Caliber::Mm17,
+        );
+    }
+    let blue = g.adaptive.accuracy(Team::Blue).unwrap();
+    assert!((blue.median_m[0] - 0.06).abs() < 1e-12);
+    assert!((blue.spread_m - 0.02).abs() < 1e-12);
+    assert!((blue.hit_rate - 12. / 20.).abs() < 1e-12);
+}
+#[test]
+fn restoring_default_armor_spends_an_opportunity_without_the_trigger() {
+    let mut g = ready();
     g.advance_ns(60 * S);
+    let before = g.clone();
+    assert!(g.restore_default_armor(Team::Red).is_err()); // Already default.
+    assert_eq!(g, before);
     g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
-    assert_eq!(
-        g.armor_hit(
-            impact(Target::Outpost(Team::Red), [45_000, 44_000]),
-            Some(2),
-            Caliber::Mm17
-        ),
-        10
-    );
+    g.restore_default_armor(Team::Red).unwrap();
+    assert_eq!(g.adaptive.selected, [None, None]);
+    assert_eq!(g.adaptive.opportunities, [0, 2]);
+    assert_eq!(g.adaptive.selections, [2, 0]);
+    g.validate().unwrap();
+    let hit = impact(Target::Outpost(Team::Red), [45_000, 44_000]);
+    assert_eq!(g.armor_hit(hit, Some(2), Caliber::Mm17), 20);
+    let restored: Match = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored, g);
+    g.adaptive.selections[0] = 1; // One spend cannot both select and restore.
+    assert!(g.validate().is_err());
+    let mut g = ready();
+    g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
+    assert!(g.restore_default_armor(Team::Red).is_err()); // None left.
+    g.finish();
+    assert!(g.restore_default_armor(Team::Red).is_err());
 }
 #[test]
 fn circles_scale_by_detector_area_are_clipped_without_resizing_and_include_boundary() {
@@ -230,6 +273,10 @@ fn restore_death_respawn_round_reset_and_malformed_checkpoints() {
 fn transferred_outpost_uses_new_owners_region_and_base_uses_its_own() {
     let mut g = ready();
     g.select_reinforcement(Team::Red, [0, 0]).unwrap();
+    for team in Team::BOTH {
+        populate(&mut g, team);
+    }
+    g.adaptive.launches = [30; 2];
     g.select_reinforcement(Team::Blue, [45_000, 44_000])
         .unwrap();
     for _ in 0..5 {
@@ -265,20 +312,11 @@ fn transferred_outpost_uses_new_owners_region_and_base_uses_its_own() {
 }
 
 #[test]
-fn singular_statistics_freeze_default_and_missing_coordinates_do_not_invent_regions() {
-    for mode in 0..3 {
+fn zero_spread_freezes_default_and_missing_coordinates_do_not_invent_regions() {
+    {
         let mut g = ready();
-        match mode {
-            0 => g.adaptive.launches[0] = 0,
-            1 => g
-                .adaptive
-                .impacts
-                .retain(|h| h.attacker != Some(Team::Blue)),
-            _ => {
-                for h in &mut g.adaptive.impacts {
-                    h.position_um = [20_000; 2];
-                }
-            }
+        for h in &mut g.adaptive.impacts {
+            h.position_um = [20_000; 2];
         }
         g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
         assert_eq!(

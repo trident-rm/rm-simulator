@@ -183,11 +183,28 @@ fn draw(
                 }));
             }
             area.control_point().map(|point| {
+                // The Fortress constitutes no territory (UC Table 5-21), so read
+                // its unexpired eligible contacts instead.
+                if point == rm_sim_world::rmuc_2027::Point::Fortress {
+                    let side = [
+                        rm_sim_world::gameplay::Team::Red,
+                        rm_sim_world::gameplay::Team::Blue,
+                    ][area.side.index()];
+                    let slot = rm_sim_world::rmuc_2027::match_rules::point_index(side, point);
+                    return std::array::from_fn(|i| {
+                        r.game.robots.iter().any(|bot| {
+                            bot.team.index() == i
+                                && bot.hp > 0
+                                && bot.online
+                                && !bot.combat.weakened
+                                && bot.expires_ns[slot].is_some_and(|t| t > r.game.elapsed_ns())
+                        })
+                    });
+                }
                 let (territory, index) = match point {
                     rm_sim_world::rmuc_2027::Point::Outpost => (area.side.index(), 0),
                     rm_sim_world::rmuc_2027::Point::CentralHighland => (area.side.index(), 1),
-                    rm_sim_world::rmuc_2027::Point::Base => (2 + area.side.index(), 0),
-                    rm_sim_world::rmuc_2027::Point::Fortress => (2 + area.side.index(), 1),
+                    _ => (2 + area.side.index(), 0),
                 };
                 r.game.control.snapshot().territories[territory].activations[index]
             })
@@ -338,16 +355,20 @@ fn point_details(
     } else {
         match territory.control {
             ControlState::Full(_) if presence[controller.other().index()] => "CAPTURING",
-            ControlState::Temporary(_) if !presence[controller.index()] => "RECOVERING",
+            ControlState::Temporary(_) if presence[controller.other().index()] => "SECURING",
             _ if territory.progress_ns > 0 => "ROLLING BACK",
             _ => "HOLDING",
         }
     };
-    let mut lines = vec![format!(
-        "{:?} | {motion} {:.2}/5s",
-        territory.control,
-        territory.progress_ns as f64 * 1e-9
-    )];
+    let mut lines = vec![if point == Point::Fortress {
+        "NO TERRITORY CONTROL".to_owned()
+    } else {
+        format!(
+            "{:?} | {motion} {:.2}/5s",
+            territory.control,
+            territory.progress_ns as f64 * 1e-9
+        )
+    }];
     for robot in robots {
         let Some(p) = robot
             .points
@@ -363,10 +384,8 @@ fn point_details(
             Activation::Offline => "offline",
             Activation::Weakened => "weakened",
             Activation::NoContact => "no RFID contact",
-            Activation::OutpostNotFull => "needs own FULL outpost control",
             Activation::FortressDisabled => "own side still controls outpost",
             Activation::FortressTooEarly => "enemy Fortress unlocks at 3:00",
-            Activation::HighlandHeld => "other team holds highland",
             Activation::FortressHeld => "another defender holds Fortress",
         };
         lines.push(format!(
@@ -496,6 +515,14 @@ mod tests {
             rm_sim_world::rmuc_2027::Point::Outpost,
             &game.control_diagnostics(),
         );
-        assert!(text.contains("needs own FULL outpost control"));
+        assert!(text.contains("CONTESTED") || text.contains("HOLDING"));
+        assert!(text.contains("#1 Red: ACTIVE"));
+        let text = point_details(
+            &game,
+            Team::Blue,
+            rm_sim_world::rmuc_2027::Point::Fortress,
+            &game.control_diagnostics(),
+        );
+        assert!(text.starts_with("NO TERRITORY CONTROL"));
     }
 }

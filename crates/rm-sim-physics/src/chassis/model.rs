@@ -954,7 +954,7 @@ impl ChassisConfig {
     /// FLU metres. Two deep side carriers and a horizontal mounting foot share
     /// their vertices with rendering; they are unscored rigid chassis colliders.
     /// The raised pair also includes a chassis spacer beneath its carrier foot.
-    /// ROB 2027 §3.6, S117–S118 and Figure 3-15 require the official bracket.
+    /// ROB 2027 §3.6, S121–S122 and Figure 3-15 require the official bracket.
     /// These fitted solids depict it; they are not official replacement drawings.
     /// Invalid plate indices and non-omni frames return no geometry.
     ///

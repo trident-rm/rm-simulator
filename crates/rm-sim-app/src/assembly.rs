@@ -498,7 +498,7 @@ fn update_panel(
         });
     }
     if session.snapshot.rmul_2027.is_some() {
-        message = "RMUL virtual Heavy installation\nPark at your supply area and stop.\nUse Convert to Hero, then fire a 42 mm confirmation shot.\nL1–L3 source assembly is unavailable in UL.".into();
+        message = "RMUL virtual Heavy installation\nPark at your supply area and stop.\nUse Convert to Hero. Upgraded properties need the 42 mm speed module online.\nL1–L3 source assembly is unavailable in UL.".into();
     }
     for mut t in &mut text {
         if t.0 != message {

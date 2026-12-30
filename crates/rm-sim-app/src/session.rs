@@ -462,7 +462,7 @@ impl Session {
         {
             anyhow::ensure!(
                 cad.rmuc_2027.is_some(),
-                "host runs RMUC 2027 V1.0.0; load its bound 2027 field package"
+                "host runs RMUC 2027 V1.1.0; load its bound 2027 field package"
             );
             anyhow::ensure!(
                 welcome

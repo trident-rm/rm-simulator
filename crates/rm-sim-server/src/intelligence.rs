@@ -13,7 +13,7 @@ pub enum Source {
     Optical,
     /// Last Radar-reported XY; not the authoritative robot transform.
     Reported,
-    /// Table 5-30 permits authoritative localization at progress >=100.
+    /// Table 5-31 permits authoritative localization at progress >=100.
     Localized,
     /// Independently decoded information-wave position.
     Information,

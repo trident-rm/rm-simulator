@@ -133,7 +133,15 @@ fn small_shared_xp_cap_survives_death_and_applies_to_structures_after_transfer()
     assert!(g.runes[0].buff.is_some());
     assert_eq!(g.field_effects(3).defense_pct, 25);
     g.set_outpost_hp(Team::Blue, 0);
-    g.advance_ns(5 * S);
+    for _ in 0..5 {
+        g.observe(
+            3,
+            Team::Blue,
+            rm_sim_gameplay::rmuc_2027::Point::Outpost,
+            true,
+        );
+        g.advance_ns(S);
+    }
     assert_eq!(g.outpost_hp[1], 500);
     assert_eq!(
         g.hit(Target::Outpost(Team::Blue), Some(2), Caliber::Mm17),

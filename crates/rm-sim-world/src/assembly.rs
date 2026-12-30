@@ -713,7 +713,7 @@ impl Run {
                     self.message = "Prefix ended before insertion, lift and full P flip".into();
                     return;
                 }
-                // Sample only at the physical reveal event. Uniform Table 5-10
+                // Sample only at the physical reveal event. Uniform Table 5-11
                 // range is a reproducible simulator policy, not an official PDF.
                 let q = Targets::sample(0, self.generation, 3).unwrap().q_rad[0];
                 self.twist_target_rad = Some(q);

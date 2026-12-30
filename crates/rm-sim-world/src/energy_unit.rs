@@ -42,7 +42,7 @@ pub struct EnergyUnit {
     pub physical: PayloadSnapshot,
     /// Current carrier or station attachment.
     pub attachment: Attachment,
-    /// Whether successful assembly consumed this Unit; UC §6 R60 forbids its reuse.
+    /// Whether successful assembly consumed this Unit; UC §6 R64 forbids its reuse.
     #[serde(default)]
     pub spent: bool,
     /// Attachment-to-Unit transform, metres and wxyz: wrist when held, Core Q frame when seated.
@@ -168,7 +168,7 @@ impl Field {
             return Ok(());
         }
         // The pads grip the cylinder at the calibrated 20 mm section. A seated
-        // Unit remains ineligible after successful assembly (R60).
+        // Unit remains ineligible after successful assembly (R64).
         let expected = PayloadSnapshot::attached_pose(
             wrist,
             Pose {
@@ -554,7 +554,7 @@ mod tests {
         let seated = field.energy_units()[0].clone();
         assert!(seated.spent);
         assert_eq!(seated.attachment, Attachment::Seated(id));
-        // Even while still exactly between the pads, R60 forbids reclaiming it.
+        // Even while still exactly between the pads, R64 forbids reclaiming it.
         assert!(field.toggle_energy_grip(id).is_err());
         assert_eq!(field.assemblies()[0].phase, Phase::BreakingAway);
         field.step(36).unwrap();

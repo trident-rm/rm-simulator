@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Native UC V1.0.0 §5.6.3, Figure 5-17 and Tables 5-22–24. No 2026 referee.
+//! Native UC V1.1.0 §5.6.3, Figure 5-17 and Tables 5-23–25. No 2026 referee.
 use serde::{Deserialize, Serialize};
 const S: u64 = 1_000_000_000;
 /// Native Rune state, including the transient failed-attempt indication.
@@ -257,7 +257,7 @@ impl Rune {
             self.select(now);
         }
     }
-    /// Minimum detectable Big ring, Figure 5-17/Table 5-24; Small always accepts the full disk.
+    /// Minimum detectable Big ring, Figure 5-17/Table 5-25; Small always accepts the full disk.
     pub fn minimum_ring(&self) -> u8 {
         if self.stage == Stage::Small {
             1

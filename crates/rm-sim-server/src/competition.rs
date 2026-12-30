@@ -8,7 +8,7 @@ use clap::ValueEnum;
     Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize,
 )]
 pub enum Competition {
-    /// Source-bound RMUC 2027 V1.0.0 field and rules.
+    /// Source-bound RMUC 2027 field and V1.1.0 rules.
     #[default]
     #[value(name = "rmuc-2027")]
     Rmuc2027,

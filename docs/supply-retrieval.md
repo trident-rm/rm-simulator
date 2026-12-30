@@ -11,7 +11,7 @@ No automatic harvesting or route planner is installed.
 
 ## Rules and mechanical assumptions
 
-RMUC 2027 V1.0.0 §4.2.6, printed p.45, Figures 4-21–4-22, specifies six
+RMUC 2027 V1.1.0 §4.2.6, printed p.45, Figures 4-21–4-22, specifies six
 magnetically retained Units per station. Withdrawal follows the symmetry axis,
 requiring at most 10 N in addition to gravity. Figure 4-39 specifies 400±50 g;
 the simulator uses 400 g. Axial clocking can vary in the real installation.
@@ -83,7 +83,7 @@ Server `layout::add_terrain` installs that inventory automatically.
 
 Stable inventory IDs, mount poses, force parameters, withdrawal position/velocity,
 grip/slip state and source-node identity travel in full checkpoints. Protocol 84
-requires matching clients and hosts. Spent Units remain ineligible under R60.
+requires matching clients and hosts. Spent Units remain ineligible under R64.
 Bare test fixtures without source inventory retain deployment preload.
 
 ## Headless checks

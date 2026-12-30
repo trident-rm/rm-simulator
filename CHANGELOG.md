@@ -11,6 +11,14 @@
   scripts. The render benchmark no longer recolours beige source materials.
   Git tag `rm2026-final` keeps the old source.
 
+- Update the live RMUC and RMUL 2027 rules to the V1.1.0 manuals. The Fortress
+  no longer controls the Base territory, and temporary control lasts until the
+  other side activates the territory for five seconds. Both teams can hold the
+  Central Highland. Adaptive armor needs ten launches and ten hits from both
+  teams, and can return to its default state. Heavy 42 mm hits follow the
+  published suppression causes, and launcher installation needs no confirmation
+  shot. A permanent heat lock now needs heat above the threshold.
+
 - Align RMUC 2027 Outpost visuals and collisions with each tower's rotor and
   scoring faces with `scripts/update-outposts.py`.
 

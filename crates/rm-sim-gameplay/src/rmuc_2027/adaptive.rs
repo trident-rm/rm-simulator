@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC 2027 V1.0.0 §5.2 adaptive armor with frozen selection-time area.
+//! UC 2027 V1.1.0 §5.2 adaptive armor with frozen selection-time area.
 //! Coordinates are quantized to micrometres for exact checkpoint equality.
 use crate::{Target, Team};
 use serde::{Deserialize, Serialize};
@@ -104,19 +104,29 @@ pub struct Adaptive {
     pub launches: [u32; 2],
     /// Accumulating one-minute selection opportunities (§5.2).
     pub opportunities: [u32; 2],
-    /// Total selections by team; spent opportunities never return on death or transfer.
+    /// Opportunities spent by team on selecting or restoring default armor; they
+    /// never return on death or transfer.
     pub selections: [u32; 2],
     /// Frozen selected centers and area fractions, Red then Blue.
     pub selected: [Option<Selection>; 2],
     /// Contacts retained for exact coordinate medians and future victim/Radar views.
     pub impacts: Vec<Impact>,
+    /// Both teams' `launches` when either team's armor state last changed; zero
+    /// before the first change. The trigger counts launches after it (§5.2).
+    pub launches_at_change: [u32; 2],
+    /// Length of `impacts` when each team's own armor state last changed; zero
+    /// before that team's first change.
+    pub impacts_at_change: [usize; 2],
 }
+/// UC §5.2: launches and hits each team needs since the last armor-state change.
+pub const TRIGGER_COUNT: u32 = 10;
 /// A finite, defined team's accuracy and spread calculation (§5.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Accuracy {
     /// Enemy armor detections divided by launches; not clamped to one.
     pub hit_rate: f64,
-    /// Coordinate-wise median in metres from detector bottom-left.
+    /// Coordinate-wise median in metres from detector bottom-left, over hits
+    /// since the opponent's armor state last changed.
     pub median_m: [f64; 2],
     /// Median distance from the coordinate-wise median, in metres.
     pub spread_m: f64,
@@ -128,7 +138,7 @@ pub struct Accuracy {
 pub enum Undefined {
     /// No launches establish an accuracy denominator.
     NoLaunches,
-    /// No identified enemy hits establish medians.
+    /// No identified enemy hits since the opponent's last change establish medians.
     NoHits,
     /// Median spread is zero; the manual gives no finite replacement.
     ZeroSpread,
@@ -146,16 +156,36 @@ impl Adaptive {
     /// Count only identified hits on enemy armor; unknown/friendly hits remain
     /// in the observation history but do not invent an attacking team's accuracy.
     pub fn enemy_hits(&self, team: Team) -> impl Iterator<Item = &Impact> {
+        self.enemy_hits_from(team, 0)
+    }
+    fn enemy_hits_from(&self, team: Team, start: usize) -> impl Iterator<Item = &Impact> {
         self.impacts
             .iter()
+            .skip(start)
             .filter(move |h| h.attacker == Some(team) && h.victim != team)
     }
-    /// Whether the ten-hit and opportunity prerequisites hold. This does not
-    /// require finite accuracy: undefined selection freezes default armor.
-    pub fn selection_ready(&self, team: Team) -> bool {
-        self.opportunities[team.index()] > 0 && self.enemy_hits(team).count() >= 10
+    /// One team's launches and enemy hits since either team's armor state last
+    /// changed, or since the round began (§5.2 trigger condition).
+    pub fn trigger_counts(&self, team: Team) -> [u32; 2] {
+        let i = team.index();
+        let start = self.impacts_at_change.into_iter().max().unwrap_or(0);
+        [
+            self.launches[i].saturating_sub(self.launches_at_change[i]),
+            self.enemy_hits_from(team, start).count() as u32,
+        ]
     }
-    /// Evaluate defined statistics without choosing a reinforcement policy.
+    /// Whether the team has an opportunity and **both** teams have reached
+    /// [`TRIGGER_COUNT`] launches and hits. This does not require finite
+    /// accuracy: undefined selection freezes default armor.
+    pub fn selection_ready(&self, team: Team) -> bool {
+        self.opportunities[team.index()] > 0
+            && Team::BOTH
+                .into_iter()
+                .all(|t| self.trigger_counts(t).iter().all(|&n| n >= TRIGGER_COUNT))
+    }
+    /// Evaluate defined statistics without choosing a reinforcement policy. The
+    /// hit rate covers the whole round; the spread covers hits since the
+    /// opponent's armor state last changed (§5.2).
     ///
     /// ```
     /// use rm_sim_gameplay::{Team, rmuc_2027::adaptive::{Adaptive, Undefined}};
@@ -166,7 +196,9 @@ impl Adaptive {
         if launches == 0 {
             return Err(Undefined::NoLaunches);
         }
-        let hits = self.enemy_hits(team).collect::<Vec<_>>();
+        let hits = self
+            .enemy_hits_from(team, self.impacts_at_change[team.other().index()])
+            .collect::<Vec<_>>();
         if hits.is_empty() {
             return Err(Undefined::NoHits);
         }
@@ -188,7 +220,7 @@ impl Adaptive {
         if spread == 0. {
             return Err(Undefined::ZeroSpread);
         }
-        let rate = hits.len() as f64 / f64::from(launches);
+        let rate = self.enemy_hits(team).count() as f64 / f64::from(launches);
         Ok(Accuracy {
             hit_rate: rate,
             median_m: center,
@@ -204,7 +236,7 @@ impl Adaptive {
     }
     /// Spend one opportunity to select/change the common center (§5.2).
     /// The caller supplies running time; undefined accuracy freezes default armor.
-    /// No opportunity is spent when the ten-hit prerequisite is absent.
+    /// No opportunity is spent when either team's trigger counts are short.
     pub fn select(
         &mut self,
         team: Team,
@@ -212,17 +244,48 @@ impl Adaptive {
         now_ns: u64,
     ) -> Result<(), &'static str> {
         if !self.selection_ready(team) {
-            return Err("adaptive armor needs an opportunity and ten enemy hits");
+            return Err(
+                "adaptive armor needs an opportunity and ten launches and hits by both teams",
+            );
         }
         let area_share_ppb = self.area_share(team).ok().map(|v| (v * 1e9).round() as u32);
+        self.change(
+            team,
+            Some(Selection {
+                center_um,
+                area_share_ppb,
+                selected_ns: now_ns,
+            }),
+        );
+        Ok(())
+    }
+    /// Spend one opportunity to restore a team's armor to the default state
+    /// (§5.2). Only a selected center can be restored, and the trigger counts
+    /// do not apply because the manual attaches them to choosing a center.
+    ///
+    /// ```
+    /// use rm_sim_gameplay::{Team, rmuc_2027::adaptive::Adaptive};
+    /// let mut armor = Adaptive { opportunities: [1, 0], ..Default::default() };
+    /// assert!(armor.restore_default(Team::Red).is_err()); // Already default.
+    /// assert_eq!(armor.opportunities, [1, 0]);
+    /// ```
+    pub fn restore_default(&mut self, team: Team) -> Result<(), &'static str> {
+        if self.opportunities[team.index()] == 0 {
+            return Err("restoring default armor needs an opportunity");
+        }
+        if self.selected[team.index()].is_none() {
+            return Err("armor is already in its default state");
+        }
+        self.change(team, None);
+        Ok(())
+    }
+    // Every spent opportunity is an armor-state change and restarts the counts.
+    fn change(&mut self, team: Team, selected: Option<Selection>) {
         self.opportunities[team.index()] -= 1;
         self.selections[team.index()] += 1;
-        self.selected[team.index()] = Some(Selection {
-            center_um,
-            area_share_ppb,
-            selected_ns: now_ns,
-        });
-        Ok(())
+        self.selected[team.index()] = selected;
+        self.launches_at_change = self.launches;
+        self.impacts_at_change[team.index()] = self.impacts.len();
     }
     /// Classify the victim's current plate; ownership follows the physical target.
     pub fn region(&self, victim: Team, position_um: [u32; 2], size_um: [u32; 2]) -> Region {
@@ -236,21 +299,29 @@ impl Adaptive {
             let i = team.index();
             let earned = elapsed_ns / 60_000_000_000;
             let selection_valid = match &self.selected[i] {
-                None => self.selections[i] == 0,
+                // Restoring default needs a selection first.
+                None => self.selections[i] != 1,
                 Some(s) => {
                     self.selections[i] > 0
                         && s.selected_ns <= elapsed_ns
                         && s.selected_ns >= 60_000_000_000
                         && u64::from(self.selections[i]) <= s.selected_ns / 60_000_000_000
                         && s.area_share_ppb.is_none_or(|v| v <= 1_000_000_000)
-                        && self
-                            .enemy_hits(team)
-                            .filter(|h| h.time_ns <= s.selected_ns)
-                            .count()
-                            >= 10
+                        && Team::BOTH.into_iter().all(|t| {
+                            self.impacts
+                                .iter()
+                                .take(self.impacts_at_change[i])
+                                .filter(|h| h.attacker == Some(t) && h.victim != t)
+                                .count()
+                                >= TRIGGER_COUNT as usize
+                        })
                 }
             };
             selection_valid
+                && self.launches_at_change[i] <= self.launches[i]
+                && self.impacts_at_change[i] <= self.impacts.len()
+                && (self.selections[i] > 0 || self.impacts_at_change[i] == 0)
+                && (self.selections != [0; 2] || self.launches_at_change[i] == 0)
                 && u64::from(self.opportunities[i]) + u64::from(self.selections[i]) <= earned
         }) && self.impacts.iter().all(|h| {
             h.time_ns <= elapsed_ns
@@ -271,6 +342,13 @@ impl super::match_rules::Match {
             return Err("adaptive armor selection requires a running round");
         }
         self.adaptive.select(team, center_um, self.elapsed_ns())
+    }
+    /// Spend one opportunity to restore the team's default armor while running (§5.2).
+    pub fn restore_default_armor(&mut self, team: Team) -> Result<(), &'static str> {
+        if self.phase != super::match_rules::Phase::Running {
+            return Err("adaptive armor selection requires a running round");
+        }
+        self.adaptive.restore_default(team)
     }
     /// Record one calibrated physical armor hit and apply its selected region.
     /// Target ownership, attacker, timestamp and classification are resolved here;
@@ -357,18 +435,32 @@ mod tests {
         assert!(!a.validate(0));
     }
     #[test]
-    fn checkpoint_and_ten_hit_prerequisite_remain_exact() {
-        let mut a = Adaptive {
-            launches: [10, 0],
-            opportunities: [1, 1],
+    fn trigger_needs_ten_launches_and_hits_from_both_teams() {
+        let hits = |team: Team, n: u32| {
+            (0..n).map(move |x| impact(Some(team), team.other(), x * 1000, x * 2000))
+        };
+        let ready = Adaptive {
+            launches: [10; 2],
+            opportunities: [1; 2],
+            impacts: hits(Team::Red, 10).chain(hits(Team::Blue, 10)).collect(),
             ..Default::default()
         };
-        a.impacts = (0..10)
-            .map(|x| impact(Some(Team::Red), Team::Blue, x * 1000, x * 2000))
-            .collect();
-        assert!(a.selection_ready(Team::Red));
-        let b: Adaptive = serde_json::from_slice(&serde_json::to_vec(&a).unwrap()).unwrap();
-        assert_eq!(a, b);
+        for team in Team::BOTH {
+            assert!(ready.selection_ready(team));
+            for short in Team::BOTH {
+                let mut a = ready.clone();
+                a.launches[short.index()] = 9;
+                assert!(!a.selection_ready(team));
+                let mut a = ready.clone();
+                a.impacts = hits(short, 9).chain(hits(short.other(), 10)).collect();
+                assert!(!a.selection_ready(team));
+            }
+            let mut a = ready.clone();
+            a.opportunities[team.index()] = 0;
+            assert!(!a.selection_ready(team));
+        }
+        let b: Adaptive = serde_json::from_slice(&serde_json::to_vec(&ready).unwrap()).unwrap();
+        assert_eq!(ready, b);
         assert!(b.validate(60_000_000_000));
     }
 }

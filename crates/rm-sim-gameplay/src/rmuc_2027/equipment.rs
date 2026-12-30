@@ -52,7 +52,7 @@ impl<'a> Outposts<'a> {
     }
 
     /// Apply already-adjusted damage in HP, returning actual HP lost (no overkill).
-    /// A lethal hit stops the rotor and executes Table 5-21's control transition,
+    /// A lethal hit stops the rotor and executes Table 5-22's control transition,
     /// including an immediate ownership-transfer rebuild when applicable.
     pub fn damage(&mut self, side: Team, damage_hp: u32) -> u32 {
         let i = side.index();

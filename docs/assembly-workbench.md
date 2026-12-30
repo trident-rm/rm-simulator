@@ -76,7 +76,7 @@ the completed scene through an offscreen GPU target. Add `--closeup` to inspect
 the source gripper and front mechanism. These are example options, not `rm-simulator` CLI options.
 
 For controlled source-CAD experiments, `--core-pose X Y Z THETA PHI ALPHA`
-sets a frozen Table 5-10 pose (metres, then degrees), and `--q-deg DEGREES`
+sets a frozen Table 5-11 pose (metres, then degrees), and `--q-deg DEGREES`
 sets difficulty three's Q target within ±90°. Explicit Core poses and
 `--pose-seed` are mutually exclusive. `--chassis-offset DX DY YAW` applies an
 initial offset in rig metres/degrees after terrain placement. Add
@@ -277,9 +277,9 @@ orientation; these are solver tolerances, not physical calibration accuracy.
 
 The default fixed fixture preserves the earlier 600 mm socket height and source
 orientation for before/after mechanism comparisons. It uses a fixed 30° Q target
-and is not a Table 5-10 random sample.
+and is not a Table 5-11 random sample.
 
-`gameplay::rmuc_2027::assembly_pose` now samples seeded Table 5-10 candidates in
+`gameplay::rmuc_2027::assembly_pose` now samples seeded Table 5-11 candidates in
 metres/radians: x ∈ [−0.1,0], y ∈ [0.1,0.3], z ∈ [0.5,0.7]. Level 1 fixes
 θ/φ/α to 0°/90°/0°; levels 2–4 sample θ ∈ [−90°,90°], φ ∈ [0°,90°], and
 α ∈ [−45°,45°]. The normal is `(sinφ cosθ, sinφ sinθ, cosφ)`, with roll about
@@ -523,7 +523,7 @@ metal arm pedestal's edge. Fitting the CAD wall that matches Figure 4-29's
 2199 mm span gives O=(928.000,-747.915,250.000) mm in the unchanged rig frame;
 its measured span is 2198.597 mm. The calibration is source-derived and remains
 a reviewable fit, not a certified survey. Its +X points out toward the robot;
-+Z is up. Thus Table 5-10's z=500–700 mm corresponds to rig-frame z=750–950 mm,
++Z is up. Thus Table 5-11's z=500–700 mm corresponds to rig-frame z=750–950 mm,
 **500–700 mm above the robot deck**, not above the metal pedestal floor.
 Elevating the robot without converting the rulebook target frame would make the
 task artificially low.
@@ -541,7 +541,7 @@ nix develop -c cargo run -p rm-sim-app --example engineer_assembly -- \
 
 Area mode uses a fixed legal OXYZ=(-50,200,500) mm pose, horizontal shaft,
 zero roll and the existing 30° Q target. It intentionally tests the lower end
-of Table 5-10's height range. `--pose-seed` instead selects its explicit frozen
+of Table 5-11's height range. `--pose-seed` instead selects its explicit frozen
 candidate. The fitted area frame is applied **before Core IK and the head
 front-plane check**, then terrain is installed. The no-area mode retains the
 old comparison frame and geometry for reproducible diagnostics; its legacy
@@ -1328,7 +1328,7 @@ Before that endpoint, `Run::twist_target_rad` is `None`; the manipulation
 adapter suppresses alignment acceptance against the evaluator's zero placeholder.
 
 At the endpoint the world samples the final Q angle, once, from the existing
-Table 5-10 uniform-range sampler (seed 0, selection = job generation). This
+Table 5-11 uniform-range sampler (seed 0, selection = job generation). This
 reproducible distribution is a simulator policy. The observed angle becomes
 public with `AwaitingTarget`, and the target LED appears. Only then does the
 host enter `SolvingTwist` and pass it to a planner. The actual joints, jaws,
@@ -1416,7 +1416,7 @@ or re-clock the Unit. Source collision sweeps admit jog targets before the norma
 1 rad/s joint controller follows them. Manual jogs use the station/source robot
 collision scene; other robots and scenery outside its terrain crop are not arm
 planning obstacles. Confirmed insertions mark the same Unit spent and socket-coupled until automatic
-Core discharge. UC R60 forbids reclaiming a successfully assembled Unit; grip
+Core discharge. UC R64 forbids reclaiming a successfully assembled Unit; grip
 commands reject it even when it is still between the pads.
 
 Held/socket-coupled Units are prescribed poses with collision response disabled;
@@ -1452,7 +1452,7 @@ optimality claim; late-Q target coverage remains bounded.
 The source animation and LED markers sample the same accepted trajectory on the
 presentation clock. Sampling never advances an evaluator, invents a Q target,
 confirms a job or starts a worker. It stops at information/completion boundaries.
-Table 5-13's team-colored flashing is retained; recovery flashing ends after automatic discharge/reset rather than continuing
+Table 5-14's team-colored flashing is retained; recovery flashing ends after automatic discharge/reset rather than continuing
 forever after completion.
 
 To exercise live grip, falling pickup without snapping, collision settling and
@@ -1484,19 +1484,20 @@ In an RMUC 2027 running round, **J → Convert to Hero** replaces the parked
 Engineer's chassis and visual model with the source folding Hero. The player
 keeps its id, team and Heavy roster slot. Launcher permission follows UC §5.7.1:
 L3 completion or `300 - M/50 - 2N/3` elapsed seconds, with historical maxima
-of opponent-minus-own Base HP and control. Negative thresholds unlock immediately
-(simulator policy); the exact fractional boundary is inclusive. No conversion
-is allowed during an unfinished assembly/Core recovery, while moving, defeated
+of opponent-minus-own Base HP and control. Negative thresholds unlock immediately;
+the exact fractional boundary is inclusive. No conversion is allowed during an unfinished assembly/Core recovery, while moving, defeated
 or offline. Conversion releases existing held cargo rather than deleting it.
 
 This is an explicit gameplay approximation: conversion is available wherever
-parked, without workbench installation or the confirmation shot. It installs a
+parked, without workbench installation. The 42 mm speed module must be online
+(UC §5.7.1). It installs a
 600-HP Heavy (existing damage preserved), 300 heat limit, 100/s cooling, a
 100-heat 42 mm launch, and the Hero's configured weapon speed/rate within host
 caps. Initial ammunition remains zero. Buy 42 mm ammunition through the existing
 controls: one shell for 10 gold at a service zone, or ten for 150 gold remotely
 with six-second delivery; the team cap is 100. Direct hits use the native
-200-HP damage table; **42 mm idle/death/link suppression remains deferred**.
+200-HP damage table. Table 5-8 suppression applies, so an idle, overfired,
+defeated or disconnected Heavy deals no 42 mm damage.
 Adaptive accuracy statistics continue to count only 17 mm launches/hits.
 
 The swap is immediate, with collision geometry rebuilt and placement revision

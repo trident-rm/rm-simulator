@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC V1.0.0 Table 5-21 and §§5.6.2, 5.6.4 regression scenarios.
+//! UC V1.1.0 Tables 5-21–5-22 and §§5.6.2, 5.6.4 regression scenarios.
 use rm_sim_gameplay::{
     Team,
     rmuc_2027::{
@@ -18,13 +18,14 @@ const SECOND: u64 = SCORE_PERIOD_NS;
 // Enumerate both points independently: contention on different constituent
 // points must pause just as contention on the same point does.
 #[test]
-fn table_5_21_all_presence_combinations_and_control_states() {
+fn table_5_22_all_presence_combinations_and_control_states() {
     for territory in Territory::ALL {
         let side = territory.initial_team();
-        let points = if territory.index() < 2 {
-            [Point::Outpost, Point::CentralHighland]
+        // A base territory has a single constituent point (Table 5-21).
+        let points: &[Point] = if territory.index() < 2 {
+            &[Point::Outpost, Point::CentralHighland]
         } else {
-            [Point::Base, Point::Fortress]
+            &[Point::Base]
         };
         let states = if territory.index() < 2 {
             vec![
@@ -40,7 +41,7 @@ fn table_5_21_all_presence_combinations_and_control_states() {
             ]
         };
         for state in states {
-            for mask in 0..16 {
+            for mask in 0..1 << (2 * points.len()) {
                 let mut snapshot = Control::new().snapshot().clone();
                 snapshot.territories[territory.index()].control = state;
                 snapshot.territories[territory.index()].progress_ns = 2 * SECOND;
@@ -57,17 +58,16 @@ fn table_5_21_all_presence_combinations_and_control_states() {
                 let presence: [[bool; 2]; 2] = std::array::from_fn(|p| {
                     std::array::from_fn(|t| mask & (1 << (2 * p + t)) != 0)
                 });
-                for (point, teams) in points.into_iter().zip(presence) {
+                for (&point, teams) in points.iter().zip(presence) {
                     control.set_activation(side, point, teams).unwrap();
                 }
                 let own = presence.iter().any(|p| p[state.team().index()]);
                 let enemy = presence.iter().any(|p| p[state.team().other().index()]);
-                // Independent truth table: full needs an uncontested challenger;
-                // temporary recovers whenever its controller is absent.
-                let progress = match (state, own, enemy) {
-                    (_, true, true) => 2,
-                    (ControlState::Full(_), false, true)
-                    | (ControlState::Temporary(_), false, _) => 3,
+                // Independent truth table: both full and temporary control need an
+                // uncontested challenger; absence only rolls progress back.
+                let progress = match (own, enemy) {
+                    (true, true) => 2,
+                    (false, true) => 3,
                     _ => 1,
                 };
                 control.advance_ns(SECOND);
@@ -96,8 +96,6 @@ fn switching_constituent_points_keeps_progress_and_transitions_before_scoring() 
         g.set_activation(side, Point::Outpost, [false; 2]).unwrap();
         g.set_activation(side, Point::CentralHighland, active)
             .unwrap();
-        g.set_activation(side, Point::Base, [false; 2]).unwrap();
-        g.set_activation(side, Point::Fortress, active).unwrap();
         g.advance_ns(3 * SECOND - 1);
         assert_eq!(g.snapshot().points, [0; 2]);
         let events = g.advance_ns(1);
@@ -185,26 +183,21 @@ fn death_offline_weakness_and_removal_revoke_control_input() {
 }
 
 #[test]
-fn highland_latch_hands_over_at_expiry_and_simultaneous_ties_use_robot_id() {
+fn recovery_requires_five_seconds_of_activation_and_can_use_the_outpost_point() {
     for team in Team::BOTH {
+        let side = team.other();
         let mut g = running(team, GroundRole::Infantry);
-        g.add_robot(2, team.other(), GroundRole::Infantry);
-        g.observe(2, team, Point::CentralHighland, true);
-        g.advance_ns(SECOND);
-        g.observe(1, team, Point::CentralHighland, true);
-        assert_eq!(g.highland_team[team.index()], Some(team.other()));
-        g.advance_ns(SECOND - 1);
-        assert!(!g.activations()[0].1[point_index(team, Point::CentralHighland)]);
-        g.advance_ns(1);
-        assert!(g.activations()[0].1[point_index(team, Point::CentralHighland)]);
-        assert_eq!(g.highland_team[team.index()], Some(team));
-        g.advance_ns(SECOND);
-        assert_eq!(g.highland_team[team.index()], None);
-        // Deliberately observe the higher id first at the same timestamp.
-        g.observe(2, team, Point::CentralHighland, true);
-        g.observe(1, team, Point::CentralHighland, true);
-        assert!(g.activations()[0].1[point_index(team, Point::CentralHighland)]);
-        assert!(!g.activations()[1].1[point_index(team, Point::CentralHighland)]);
+        g.add_robot(2, side, GroundRole::Infantry);
+        hold(&mut g, &[(1, side, Point::Outpost)], CAPTURE_NS);
+        let state = |g: &Match| g.control.snapshot().territories[side.index()].clone();
+        assert_eq!(state(&g).control, ControlState::Temporary(team));
+        g.advance_ns(60 * SECOND);
+        assert_eq!(state(&g).control, ControlState::Temporary(team));
+        hold(&mut g, &[(2, side, Point::Outpost)], CAPTURE_NS - 1);
+        assert_eq!(state(&g).control, ControlState::Temporary(team));
+        hold(&mut g, &[(2, side, Point::Outpost)], 1);
+        assert_eq!(state(&g).control, ControlState::Full(side));
+        g.validate().unwrap();
     }
 }
 
@@ -317,9 +310,9 @@ fn transferred_outpost_and_first_defending_fortress_robot_use_current_ownership(
         let mut g = running(attacker, GroundRole::Infantry);
         g.add_robot(2, side, GroundRole::Infantry);
         g.add_robot(3, side, GroundRole::Sentry);
-        // Destruction and absence transfer full control to the attacker.
+        // Destruction and five seconds of activation transfer full control.
         g.set_outpost_hp(side, 0);
-        g.advance_ns(CAPTURE_NS);
+        hold(&mut g, &[(1, side, Point::Outpost)], CAPTURE_NS);
         for id in 1..=3 {
             g.observe(id, side, Point::Outpost, true);
             g.observe(id, side, Point::Fortress, true);
@@ -327,9 +320,10 @@ fn transferred_outpost_and_first_defending_fortress_robot_use_current_ownership(
         let active = g.activations();
         let outpost = point_index(side, Point::Outpost);
         let fortress = point_index(side, Point::Fortress);
-        assert!(active[0].1[outpost]);
-        assert!(!active[1].1[outpost]);
-        assert!(!active[2].1[outpost]);
+        // Everyone activates the point; only its full controller benefits.
+        assert!(active.iter().all(|(_, a)| a[outpost]));
+        assert!(g.zone_exchange_available(1));
+        assert!(!g.zone_exchange_available(2));
         assert!(!active[0].1[fortress]); // Attacker still needs the 3:00 unlock.
         assert!(active[1].1[fortress]);
         assert!(!active[2].1[fortress]);

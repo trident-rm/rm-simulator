@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC Table 3-6 and §5.7.2/Table 5-28 Sentry authority.
+//! UC Table 3-6 and §5.7.2/Table 5-29 Sentry authority.
 use super::match_rules::{GroundRole, Match, Phase};
 use serde::{Deserialize, Serialize};
 /// Minimum interval between posture selections, UC §5.7.2, in ns.
@@ -98,7 +98,7 @@ impl Sentry {
             && (!self.enhanced || self.enhanced_ns[self.posture.index()] < ENHANCED_NS)
             && self.switch_after_ns <= now_ns.saturating_add(SWITCH_NS)
     }
-    /// Apply Table 5-28 after other power benefits, rounding down to integer watts.
+    /// Apply Table 5-29 after other power benefits, rounding down to integer watts.
     pub fn power_w(&self, power_w: u32) -> u32 {
         match self.posture {
             Posture::Attack | Posture::Defense => power_w / 2,
@@ -294,7 +294,7 @@ mod tests {
             (Posture::Attack, false, true, 50, 90, 0, 25),
             (Posture::Defense, false, false, 50, 10, 50, 0),
             (Posture::Defense, true, false, 50, 10, 25, 0),
-            (Posture::Defense, false, true, 50, 10, 99, 0),
+            (Posture::Defense, false, true, 50, 10, 100, 0),
             (Posture::Movement, false, false, 150, 10, 0, 25),
             (Posture::Movement, true, false, 120, 10, 0, 25),
             (Posture::Movement, false, true, 200, 10, 0, 25),
@@ -352,7 +352,7 @@ mod tests {
         );
         g.set_sentry_posture(7, Posture::Defense, true, false)
             .unwrap();
-        assert_eq!(g.damage_robot(7, 200, false), 2);
+        assert_eq!(g.damage_robot(7, 200, false), 0);
         assert_eq!(g.field_effects(7).cooling_per_s, 10);
     }
     #[test]

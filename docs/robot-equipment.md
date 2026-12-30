@@ -87,14 +87,14 @@ The inspection example’s final `aimed` argument commands about 34° yaw and
 20° elevation through the physical gimbal controller.
 Extreme downward aim still has the prototype's existing
 barrel/body intersection limitations.
-This chassis width uses ROB 2027 V1.0.0 Table 2-7's 600 mm stowed cube as guidance
+This chassis width uses ROB 2027 V1.1.0 Table 2-7's 600 mm stowed cube as guidance
 (and 800 mm extended cube, 28 kg excluding referee equipment). The supplied 2026
 V2.0.0 Table 2-8 has the same envelopes and a 25 kg limit. These are reference
 bounds, not implemented compliance checks: the fixed barrel has no stowing mode.
 
-The mounting reference is ROB 2027 §3.6, S117–S118 (designated bracket), S120
-(orientation), S122 (rigid connection), S126–S128 (bumper protection and no other
-structure touching armor), and S129 / Figures 3-23–3-24 (unobstructed faces).
+The mounting reference is ROB 2027 §3.6, S121–S122 (designated bracket), S124
+(orientation), S126 (rigid connection), S130–S132 (bumper protection and no other
+structure touching armor), and S133 / Figures 3-24–3-25 (unobstructed faces).
 Figure 3-15 supplies the carrier outline; its 141 mm width, 15 mm rails and
 86 mm mounting spacing guide the rough carrier. Other fitted depths and
 clearances are model assumptions. This is a recognizable carrier approximation,

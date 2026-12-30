@@ -6,7 +6,7 @@ use crate::Team;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Missing-data sample interval, UC Table 5-29, in nanoseconds.
+/// Missing-data sample interval, UC Table 5-30, in nanoseconds.
 pub const INTERRUPTION_NS: u64 = 500_000_000;
 /// Cumulative vulnerability needed per opportunity, UC §5.7.4, in nanoseconds.
 pub const OPPORTUNITY_NS: u64 = 60_000_000_000;
@@ -25,7 +25,7 @@ pub enum Quality {
     /// Error at least 1.6 m, or an interrupted report stream.
     Wrong,
 }
-/// One observer team's mark history for one ground robot, UC Tables 5-29–30.
+/// One observer team's mark history for one ground robot, UC Tables 5-30–31.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
     /// Progress in tenths, clamped to 0..=1500.
@@ -72,7 +72,7 @@ impl Mark {
             .saturating_add(self.increment_tenths)
             .clamp(0, 1500);
     }
-    /// Whether Table 5-30 permits replacing reported XY with localization XY.
+    /// Whether Table 5-31 permits replacing reported XY with localization XY.
     pub fn localized(&self, friendly: bool) -> bool {
         self.progress_tenths >= if friendly { 500 } else { 1000 }
     }
@@ -178,7 +178,7 @@ impl Radar {
 }
 impl Match {
     /// Submit a position observation already classified by the world adapter.
-    /// Both friendly and opposing robots can be marked (UC Table 5-30).
+    /// Both friendly and opposing robots can be marked (UC Table 5-31).
     ///
     /// ```
     /// use rm_sim_gameplay::{Team, rmuc_2027::{match_rules::{Match, GroundRole, COUNTDOWN_NS}, radar::Quality}};

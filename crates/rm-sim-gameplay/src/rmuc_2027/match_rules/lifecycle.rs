@@ -35,7 +35,8 @@ impl Match {
         Ok(())
     }
     /// Record an accepted physical launch, UC §§5.1.2–5.1.3/5.4.2/5.5.1.
-    /// Figure 5-1's >= normal-limit+100 boundary is the user-selected policy.
+    /// Heat strictly above the normal limit +100 (17 mm) or +200 (42 mm) locks the
+    /// launcher for the round, as Figure 5-1 and its prose both state.
     pub fn record_launch(&mut self, id: u32, speed_m_s: f64) {
         if self.phase != Phase::Running {
             return;
@@ -59,7 +60,11 @@ impl Match {
         if reserve {
             self.fortress_reserve_used[r.team.index()] += reserve_cost;
         } else {
+            r.combat.suppression.latched |= r.role == GroundRole::Heavy && r.combat.allowance == 0;
             r.combat.allowance = r.combat.allowance.saturating_sub(1);
+        }
+        if r.role == GroundRole::Heavy {
+            r.combat.suppression.record_launch(now, r.hp == 0);
         }
         r.combat.last_combat_ns = Some(now);
         r.combat.heat_tenths += if r.role == GroundRole::Sentry
@@ -74,7 +79,7 @@ impl Match {
         };
         r.combat.overheated |= r.combat.heat_tenths > u64::from(stats.heat_limit) * 10;
         r.combat.heat_locked_for_round |= r.combat.heat_tenths
-            >= u64::from(
+            > u64::from(
                 stats.heat_limit
                     + if r.role == GroundRole::Heavy {
                         200
@@ -111,6 +116,18 @@ impl Match {
         self.adaptive.launches[r.team.index()] =
             self.adaptive.launches[r.team.index()].saturating_add(1);
         self.grant_experience(id, 10);
+    }
+    /// Latch or release Table 5-8 suppression from current HP, link and allowance.
+    /// Called at every resolved transition, so results never depend on step partitioning.
+    pub(super) fn settle_suppression(&mut self) {
+        let now = self.elapsed_ns();
+        for r in &mut self.robots {
+            if r.role == GroundRole::Heavy {
+                r.combat
+                    .suppression
+                    .settle(now, r.hp > 0 && r.online, r.combat.allowance > 0);
+            }
+        }
     }
     /// Native 2027 choice using the shared choice names, never the legacy tables.
     /// Each component can be selected once while running; unchanged components
@@ -162,7 +179,7 @@ impl Match {
         r.max_hp = maximum;
         let limit = r.stats(now).heat_limit;
         r.combat.overheated |= r.combat.heat_tenths > u64::from(limit) * 10;
-        r.combat.heat_locked_for_round |= r.combat.heat_tenths >= u64::from(limit + 100) * 10;
+        r.combat.heat_locked_for_round |= r.combat.heat_tenths > u64::from(limit + 100) * 10;
         Ok(())
     }
     /// Observe own supply or vantage RFID, including defeated supply detection.
@@ -233,7 +250,7 @@ impl Match {
             }
         }
     }
-    /// Purchase 17 mm allowance under Tables 5-7–5-9. Zone purchases are immediate
+    /// Purchase 17 mm allowance under Tables 5-7 and 5-9–5-10. Zone purchases are immediate
     /// multiples of ten; remote purchases require out-of-combat and multiples
     /// of 100, delivered six seconds later. Failed requests do not debit gold.
     pub fn buy_ammo(&mut self, id: u32, rounds: u32) -> std::result::Result<(), &'static str> {
@@ -413,7 +430,7 @@ impl Match {
         applied
     }
     /// UC Table 5-2 armor collision: 2 HP, subject to invincibility, with
-    /// unattributed non-projectile XP distributed under Table 5-14.
+    /// unattributed non-projectile XP distributed under Table 5-15.
     pub fn collision(&mut self, id: u32) -> u32 {
         let Some(team) = self.robots.iter().find(|r| r.id == id).map(|r| r.team) else {
             return 0;
@@ -508,7 +525,7 @@ impl Match {
                 && r.role == GroundRole::Infantry
                 && r.hp > 0
                 && r.combat.level < self.level_caps[r.team.index()]
-                // Table 5-14: Infantry cannot qualify for fallback 42 mm XP.
+                // Table 5-15: Infantry cannot qualify for fallback 42 mm XP.
                 && caliber != Some(crate::Caliber::Mm42)
         };
         let killer =
@@ -791,7 +808,7 @@ mod tests {
         assert!(!g.robots[0].out_of_combat(g.elapsed_ns()));
     }
     #[test]
-    fn heat_lock_uses_inclusive_permanent_boundary_and_video_cools_to_zero() {
+    fn heat_lock_uses_exclusive_permanent_boundary_and_video_cools_to_zero() {
         let mut g = running();
         g.robots[0].combat.allowance = 100;
         for _ in 0..4 {
@@ -808,10 +825,13 @@ mod tests {
         g.advance_ns(SETTLEMENT_NS);
         assert!(!g.robots[0].combat.overheated);
         g.check_launch(1).unwrap();
-        g.robots[0].combat.heat_tenths = 1299;
-        g.record_launch(1, 25.);
-        assert!(!g.robots[0].combat.heat_locked_for_round);
+        // Limit 40 + 100: exactly 140 heat is only a temporary lock (Figure 5-1).
         g.robots[0].combat.heat_tenths = 1300;
+        g.record_launch(1, 25.);
+        assert!(g.robots[0].combat.overheated);
+        assert!(!g.robots[0].combat.heat_locked_for_round);
+        g.validate().unwrap();
+        g.robots[0].combat.heat_tenths = 1301;
         g.record_launch(1, 25.);
         assert!(g.robots[0].combat.heat_locked_for_round);
         g.advance_ns(20 * SECOND);
@@ -819,6 +839,111 @@ mod tests {
         assert!(g.check_launch(1).is_err());
         g.damage_robot(1, 500, true);
         assert!(g.robots[0].combat.heat_locked_for_round);
+    }
+    fn armed_heavy() -> Match {
+        let mut g = running();
+        g.add_robot(3, Team::Red, GroundRole::Heavy);
+        let r = g.robots.iter_mut().find(|r| r.id == 3).unwrap();
+        r.combat.heavy_installed = true;
+        r.combat.allowance = 9;
+        (r.hp, r.max_hp) = (600, 600);
+        g.record_launch(3, 16.);
+        g
+    }
+    fn heavy(g: &mut Match) -> &mut Robot {
+        g.robots.iter_mut().find(|r| r.id == 3).unwrap()
+    }
+    // Base hits are protected, so test against the opposing Outpost instead.
+    fn large_hit(g: &Match) -> u32 {
+        g.clone()
+            .hit(Target::Outpost(Team::Blue), Some(3), Caliber::Mm42)
+    }
+    #[test]
+    fn heavy_permanent_heat_lock_needs_more_than_two_hundred_over_the_limit() {
+        for (tenths, locked) in [(4000, false), (4001, true)] {
+            let mut g = armed_heavy();
+            heavy(&mut g).combat.heat_tenths = tenths; // Limit 300, plus one launch.
+            g.record_launch(3, 16.);
+            assert_eq!(heavy(&mut g).combat.heat_locked_for_round, locked);
+        }
+    }
+    #[test]
+    fn idle_and_speed_module_suppression_release_independently() {
+        let mut g = armed_heavy();
+        assert_eq!(large_hit(&g), 200);
+        g.advance_ns(4 * SECOND - 1);
+        assert_eq!(large_hit(&g), 200);
+        g.advance_ns(1);
+        assert_eq!(large_hit(&g), 0);
+        assert_eq!(
+            g.clone()
+                .hit(Target::Outpost(Team::Blue), Some(1), Caliber::Mm17),
+            20
+        );
+        g.record_launch(3, 16.);
+        assert_eq!(large_hit(&g), 200);
+        heavy(&mut g).combat.speed_module_online = false;
+        assert_eq!(large_hit(&g), 0);
+        heavy(&mut g).combat.speed_module_online = true;
+        assert_eq!(large_hit(&g), 200);
+    }
+    #[test]
+    fn overfire_suppression_waits_for_positive_allowance() {
+        let mut g = armed_heavy();
+        heavy(&mut g).combat.allowance = 1;
+        g.record_launch(3, 16.);
+        assert_eq!(large_hit(&g), 200); // The last legal round still scores.
+        g.record_launch(3, 16.);
+        assert_eq!(large_hit(&g), 0);
+        g.advance_ns(SECOND);
+        assert_eq!(large_hit(&g), 0);
+        heavy(&mut g).combat.allowance = 1;
+        assert_eq!(large_hit(&g), 200);
+    }
+    #[test]
+    fn defeat_and_disconnection_suppress_after_three_seconds_until_alive_with_allowance() {
+        for offline in [false, true] {
+            let mut g = armed_heavy();
+            if offline {
+                heavy(&mut g).online = false;
+                heavy(&mut g).combat.power.modules.main_online = false;
+                g.advance_ns(0);
+            } else {
+                g.damage_robot(3, 600, true);
+            }
+            g.advance_ns(3 * SECOND - 1);
+            assert_eq!(large_hit(&g), 200);
+            g.advance_ns(1);
+            assert_eq!(large_hit(&g), 0);
+            // Coming back without allowance keeps damage suppressed.
+            let mut split: Match =
+                serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+            split.validate().unwrap();
+            for g in [&mut g, &mut split] {
+                heavy(g).online = true;
+                heavy(g).combat.power.modules.main_online = true;
+                heavy(g).hp = 100;
+                heavy(g).combat.respawn = None;
+                heavy(g).combat.allowance = 0;
+            }
+            g.advance_ns(SECOND / 2);
+            for _ in 0..5 {
+                split.advance_ns(SECOND / 10);
+            }
+            assert_eq!(g, split);
+            assert_eq!(large_hit(&g), 0);
+            heavy(&mut g).combat.allowance = 1;
+            assert_eq!(large_hit(&g), 200);
+        }
+    }
+    #[test]
+    fn third_postmortem_launch_suppresses_before_the_three_second_delay() {
+        let mut g = armed_heavy();
+        g.damage_robot(3, 600, true);
+        for expected in [200, 200, 0] {
+            g.record_launch(3, 16.);
+            assert_eq!(large_hit(&g), expected);
+        }
     }
     #[test]
     fn overspeed_and_module_lock_causes_do_not_clear_each_other() {

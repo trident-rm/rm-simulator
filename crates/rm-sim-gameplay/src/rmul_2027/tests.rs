@@ -186,7 +186,7 @@ fn large_overspeed_uses_ul_ratios_and_installation_is_separate() {
         (19.81, 0, true),
     ] {
         let mut g = heavy_ready();
-        assert_eq!(g.robots[0].max_hp, 100);
+        assert_eq!(g.robots[0].max_hp, 450);
         assert!(g.fire(1, true, speed));
         assert_eq!(g.robots[0].max_hp, 450);
         assert_eq!(
@@ -202,7 +202,7 @@ fn large_overspeed_uses_ul_ratios_and_installation_is_separate() {
 }
 
 #[test]
-fn heat_lock_cools_to_zero_and_inclusive_permanent_threshold_survives_death() {
+fn heat_lock_cools_to_zero_and_exclusive_permanent_threshold_survives_death() {
     let mut g = duel();
     for _ in 0..9 {
         assert!(g.fire(3, false, 25.));
@@ -218,10 +218,14 @@ fn heat_lock_cools_to_zero_and_inclusive_permanent_threshold_survives_death() {
     for _ in 0..18 {
         assert!(g.record_launch(3, false, 25.));
     }
+    // Limit 80 + 100: exactly 180 heat is only a temporary lock (Figure 3-11).
     assert_eq!(g.robots[0].heat_tenths, 1800);
+    assert!(!g.robots[0].heat_locked_for_round);
+    g.robots[0].heat_tenths = 1701;
+    assert!(g.record_launch(3, false, 25.));
     assert!(g.robots[0].heat_locked_for_round);
     let mut g = three();
-    for _ in 0..36 {
+    for _ in 0..37 {
         g.record_launch(7, false, 25.);
     }
     assert!(g.robots[2].heat_locked_for_round);
@@ -266,6 +270,47 @@ fn large_inactivity_death_and_link_suppression_are_separate_gates() {
         assert!(g.record_launch(1, true, 16.5));
     }
     assert_eq!(g.damage(Some(1), 17, true), 0);
+}
+
+#[test]
+fn upgraded_properties_need_installation_and_an_online_speed_module() {
+    let mut g = three();
+    g.observe_modules(1, true, false, 0);
+    g.set_heavy_installed(1, true).unwrap();
+    assert!(!g.robots[0].heavy_upgraded);
+    assert_eq!((g.robots[0].hp, g.robots[0].max_hp), (100, 100));
+    g.observe_modules(1, true, true, 0);
+    assert!(g.robots[0].heavy_upgraded);
+    assert_eq!((g.robots[0].hp, g.robots[0].max_hp), (450, 450));
+    assert_eq!(g.robots[0].rounds_fired, 0); // No confirmation shot.
+    // Losing the module later locks the launcher but keeps the properties.
+    g.observe_modules(1, true, false, 0);
+    assert_eq!(g.robots[0].max_hp, 450);
+    g.validate().unwrap();
+}
+
+#[test]
+fn table_3_13_causes_release_on_their_own_conditions() {
+    // Link recovery alone clears link suppression, even without allowance.
+    let mut g = heavy_ready();
+    g.robots[0].allowance = 1;
+    assert!(g.fire(1, true, 16.5));
+    g.observe_launcher_link(1, false);
+    assert_eq!(g.damage(Some(1), 13, true), 0);
+    g.observe_launcher_link(1, true);
+    assert_eq!(g.damage(Some(1), 13, true), 200);
+    // Disconnection latches after three seconds until allowance is positive.
+    let mut g = heavy_ready();
+    g.robots[0].allowance = 1;
+    assert!(g.fire(1, true, 16.5));
+    g.observe_modules(1, false, true, 0);
+    g.advance(3 * SECOND - 1);
+    assert_eq!(g.damage(Some(1), 13, true), 200);
+    g.advance(1);
+    g.observe_modules(1, true, true, 0);
+    assert_eq!(g.damage(Some(1), 17, true), 0);
+    g.robots[0].allowance = 1;
+    assert_eq!(g.damage(Some(1), 17, true), 200);
 }
 
 #[test]
@@ -467,7 +512,7 @@ fn checkpoints_keep_all_hidden_clocks_and_reject_identity_leaks() {
     copy.advance(654_321_123);
     assert_eq!(g, copy);
     let mut bad = duel();
-    bad.ruleset = Ruleset::Rmul2027V1;
+    bad.ruleset = Ruleset::Rmul2027V1_1;
     assert!(bad.validate().is_err());
     let mut bad = duel();
     bad.teams[0].gold = 1;

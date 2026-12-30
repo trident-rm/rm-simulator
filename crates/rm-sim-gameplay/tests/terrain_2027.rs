@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Native UC §5.6.4.5 and Table 5-27 sequence and lifetime boundaries.
+//! Native UC V1.1.0 §5.6.4.5 and Table 5-28 sequence and lifetime boundaries.
 use rm_sim_gameplay::{
     InfantryChassis, InfantryLauncher, Team,
     rmuc_2027::{
@@ -119,9 +119,14 @@ fn road_cooldown_and_death_and_mixed_benefit_lifetimes() {
         t.observe(19 * S, &[card(Team::Red, Course::Tunnel, 2)]),
         Some(Benefit::ThroughTunnel)
     );
-    assert_eq!((t.defense_pct, t.defense_until_ns), (50, 139 * S));
-    t.expire(139 * S);
+    // Road's initial five seconds, not the cooling's 120, bound the defense.
+    assert_eq!((t.defense_pct, t.defense_until_ns), (50, 24 * S));
+    assert_eq!(t.until_ns[3], 139 * S);
+    t.expire(24 * S - 1);
+    assert_eq!(t.defense_pct, 50);
+    t.expire(24 * S);
     assert_eq!(t.defense_pct, 0);
+    t.expire(139 * S);
     assert_eq!(t.until_ns, [0; 4]);
 }
 fn running() -> Match {
@@ -164,16 +169,30 @@ fn first_kind_xp_survives_death_and_cooling_preserves_half_units_across_restore(
     g.validate().unwrap();
 }
 #[test]
-fn cooling_then_defense_retains_the_longer_original_cooling_duration() {
+fn cooling_then_defense_uses_only_the_defending_benefits_initial_duration() {
     let mut t = Terrain::default();
     for (now, pad) in [(0, 0), (S, 1), (2 * S, 2)] {
         t.observe(now, &[card(Team::Red, Course::Tunnel, pad)]);
     }
-    assert_eq!(t.defense_pct, 0);
-    let original_end = t.until_ns[3];
+    assert_eq!((t.defense_pct, t.until_ns[3]), (0, 122 * S));
     t.observe(3 * S, &[card(Team::Red, Course::Road, 0)]);
     t.observe(4 * S, &[card(Team::Red, Course::Road, 1)]);
-    assert_eq!(t.defense_pct, 50);
-    assert_eq!(t.defense_until_ns, original_end);
+    assert_eq!((t.defense_pct, t.defense_until_ns), (50, 9 * S));
+    assert_eq!(t.until_ns[3], 122 * S);
     assert!(t.validate(4 * S));
+}
+#[test]
+fn combined_defense_takes_the_larger_initial_duration_from_the_second_gain() {
+    // Highland (30 s) at t=1, then Road (5 s): the second gain restarts 30 s.
+    let mut t = Terrain::default();
+    t.observe(0, &[card(Team::Red, Course::Highland, 0)]);
+    t.observe(S, &[card(Team::Red, Course::Highland, 1)]);
+    assert_eq!((t.defense_pct, t.defense_until_ns), (25, 31 * S));
+    let expired = t.clone();
+    assert_eq!(road(&mut t, 20 * S), Some(Benefit::Road));
+    assert_eq!((t.defense_pct, t.defense_until_ns), (50, 51 * S));
+    // At the exact expiry the first benefit is no longer held.
+    let mut t = expired;
+    assert_eq!(road(&mut t, 30 * S), Some(Benefit::Road));
+    assert_eq!((t.defense_pct, t.defense_until_ns), (25, 36 * S));
 }

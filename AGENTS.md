@@ -40,18 +40,18 @@ two disagree, this file wins.
 
 ## Context
 
-- **Season scope.** The app and headless host support RMUC 2027 V1.0.0 using the bound
-  repaired Low `field-2027/`, plus distinct RMUL 2027 V1.0.0 3v3 and
+- **Season scope.** The app and headless host support RMUC 2027 V1.1.0 using the bound
+  repaired Low `field-2027/`, plus distinct RMUL 2027 V1.1.0 3v3 and
   Infantry 1v1 authorities with the official source-backed
   `field-rmul-2027-3v3/` and `field-rmul-2027-1v1/` packages.
   RMUL never loads or relabels RMUC CAD; RFID antennas remain approximate. There are no season
   Cargo features. RMUC 2026 support is removed and preserved only at Git tag
   `rm2026-final`; never reintroduce a 2026 path. The supplied 2027 manuals
-  (2026-10-15) are interpreted in `docs/rules-2027.md`; RMUC and RMUL require
+  (2026-12-30) are interpreted in `docs/rules-2027.md`; RMUC and RMUL require
   distinct competition/revision identities. See `docs/seasons.md` for runtime
   admission.
-- **Rules source.** Current rules use the supplied RMUC 2027 V1.0.0 manuals
-  (2026-10-15), interpreted in `docs/rules-2027.md`. Historical physical model
+- **Rules source.** Current rules use the supplied RMUC 2027 V1.1.0 manuals
+  (2026-12-30), interpreted in `docs/rules-2027.md`. Historical physical model
   dimensions retain their original 2026 citations. Cite section, table or figure
   numbers for rule constants; identify dimensions read only from drawings.
 - **Sibling repositories.** `../Vision/rm-vision-sim` (computer vision
@@ -110,12 +110,12 @@ combat/control subset, including native heat, allowance, healing, respawn and
 combat XP and continuous Base/Vantage/Highland/Fortress field benefits. Virtual
 assembly supports referee Start/Finish/Cancel, automatic 45-second timeouts,
 shared-core exclusion, income, Infantry caps and permanent defense; Heavy can use an explicitly approximate folding-Hero conversion after launcher
-permission unlocks; direct 42 mm combat is supported, suppression remains deferred. Source PIE Heavy automatic L1–L3
+permission unlocks; direct 42 mm combat follows the Table 5-8 suppression causes. Source PIE Heavy automatic L1–L3
 manipulation carries a persistent force-extracted supply Unit from the actual gripper through
 approach and insertion, with manually parked chassis and bounded restorable Core positioning
 before host worker planning, and restorable 128 Hz playback from persistent actual joints with 1 rad/s joint/jaw limits and
 T-selectable tunnel/neutral postures; L3 reveals its Q target only after the P
-flip and solves the attached twist separately and follows a validated jaw-release/neutral-return suffix after confirmation, then prescribed Core discharge over the source collection bay and reset; successful Units are spent and cannot be regripped (R60) (`world::assembly`, `server::assembly_rig`,
+flip and solves the attached twist separately and follows a validated jaw-release/neutral-return suffix after confirmation, then prescribed Core discharge over the source collection bay and reset; successful Units are spent and cannot be regripped (R64) (`world::assembly`, `server::assembly_rig`,
 `app::assembly`); persistent Energy Unit bodies, proximity grip/release and bounded
 Cartesian jogs live in `world::energy_unit` and `physics::projectile` (`payload.rs`).
 Source-backed fields install six magnetic Units per supply station and start
@@ -133,7 +133,7 @@ wheel motor load, a separate 60 J buffer and 2 Hz module-fault sampling. See
 CAD-aligned tunnel antenna approximations. Source Rune arm
 subtrees and detector banks are bound by `scripts/bind-rmuc2027-rune.py` without
 remeshing. Adaptive observations/statistics live in `gameplay::rmuc_2027::adaptive`;
-Figure 5-1's inclusive permanent heat-lock boundary is the adopted user policy.
+The permanent heat lock needs heat above Figure 5-1's threshold.
 `world::rmuc_2027` adapts contacts and source detector
 geometry and preserves the entire authority in `FieldRestore`. Source-body
 bindings are built by `scripts/bind-rmuc2027-structures.py`; the shared tower

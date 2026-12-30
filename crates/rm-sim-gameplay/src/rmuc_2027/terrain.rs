@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC V1.0.0 §5.6.4.5 / Table 5-27 physical card sequences, independent of grace.
+//! UC V1.1.0 §5.6.4.5 / Table 5-28 physical card sequences, independent of grace.
 use crate::Team;
 use serde::{Deserialize, Serialize};
 const SECOND: u64 = 1_000_000_000;
@@ -62,6 +62,19 @@ impl Benefit {
             _ => 30 * SECOND,
         }
     }
+    /// Initial defense duration; ThroughTunnel carries none and never competes.
+    fn defense_duration(self) -> u64 {
+        match self {
+            Self::ThroughTunnel => 0,
+            _ => self.duration(),
+        }
+    }
+    const ALL: [Self; 4] = [
+        Self::Highland,
+        Self::Road,
+        Self::AcrossTunnel,
+        Self::ThroughTunnel,
+    ];
 }
 /// One in-flight sequence and its original deadline; held samples never extend it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,11 +108,11 @@ pub struct Terrain {
     pub until_ns: [u64; 4],
     /// Defense percentage, zero, 25 or 50; expires at defense_until_ns.
     pub defense_pct: u32,
-    /// Exclusive defense deadline, including combined-benefit retention.
+    /// Exclusive defense deadline, including a combined benefit's duration.
     pub defense_until_ns: u64,
     /// Earliest next Road award. Cooldown survives death; a new round resets it.
     pub road_ready_ns: u64,
-    /// First-benefit XP consumed this round: Highland, Road, Tunnel, Vantage (Table 5-14).
+    /// First-benefit XP consumed this round: Highland, Road, Tunnel, Vantage (Table 5-15).
     pub experience_awarded: [bool; 4],
 }
 impl Terrain {
@@ -159,21 +172,18 @@ impl Terrain {
         }
         self.progress = None;
         if let Some(benefit) = completed {
-            let mixed = self
-                .until_ns
-                .iter()
-                .enumerate()
-                .any(|(i, &until)| i != benefit.slot() && until > now);
-            let until = now + benefit.duration();
-            self.until_ns[benefit.slot()] = self.until_ns[benefit.slot()].max(until);
-            if mixed || benefit != Benefit::ThroughTunnel {
-                self.defense_pct = self.defense_pct.max(if mixed { 50 } else { 25 });
-                self.defense_until_ns = self.defense_until_ns.max(until);
-                if mixed {
-                    self.defense_until_ns = self
-                        .defense_until_ns
-                        .max(self.until_ns.iter().copied().max().unwrap_or(0));
-                }
+            // Gaining a different benefit while holding one gives 50% defense for
+            // the larger initial duration of those carrying defense (§5.6.4.5).
+            let held = Benefit::ALL
+                .into_iter()
+                .filter(|&b| b != benefit && self.until_ns[b.slot()] > now)
+                .map(Benefit::defense_duration)
+                .max();
+            self.until_ns[benefit.slot()] = now + benefit.duration();
+            let defense_ns = benefit.defense_duration().max(held.unwrap_or(0));
+            if defense_ns > 0 {
+                self.defense_pct = self.defense_pct.max(if held.is_some() { 50 } else { 25 });
+                self.defense_until_ns = self.defense_until_ns.max(now + defense_ns);
             }
             if benefit == Benefit::Road {
                 self.road_ready_ns = now + 15 * SECOND;
@@ -226,7 +236,7 @@ impl Terrain {
         self.contacts.iter().all(|c| c.valid())
             && self.contacts.windows(2).all(|c| c[0] < c[1])
             && [0, 25, 50].contains(&self.defense_pct)
-            && self.defense_until_ns <= now.saturating_add(120 * SECOND)
+            && self.defense_until_ns <= now.saturating_add(30 * SECOND)
             && self.road_ready_ns <= now.saturating_add(15 * SECOND)
             && self
                 .until_ns
@@ -246,7 +256,7 @@ impl Terrain {
 
 impl super::match_rules::Match {
     /// Report all raw physical cards at this timestamp; no grace is applied to sequences.
-    /// Death/offline/weakness suppress sequences. Table 5-14 first-kind XP is awarded once.
+    /// Death/offline/weakness suppress sequences. Table 5-15 first-kind XP is awarded once.
     pub fn observe_terrain(&mut self, id: u32, cards: &[Card]) {
         if self.phase != super::match_rules::Phase::Running {
             return;

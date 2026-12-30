@@ -135,7 +135,7 @@ struct Options {
     #[arg(long)]
     closeup: bool,
 }
-/// Validate explicit Table 5-10 coordinates before invoking any source-CAD solver.
+/// Validate explicit Table 5-11 coordinates before invoking any source-CAD solver.
 fn explicit_core_pose(
     values: &[f64],
     difficulty: u8,
@@ -150,7 +150,7 @@ fn explicit_core_pose(
         || !(-45. ..=45.).contains(&values[5])
         || difficulty == 1 && (values[3] != 0. || values[4] != 90. || values[5] != 0.)
     {
-        return Err("explicit Core pose is outside the selected Table 5-10 range");
+        return Err("explicit Core pose is outside the selected Table 5-11 range");
     }
     Ok(
         rm_sim_world::gameplay::rmuc_2027::assembly_pose::TargetPose {
