@@ -46,15 +46,13 @@ def rmuc2027_preservation(root, read_glb, protect_moving=True):
     """Protect every moving or detector body, validating the pinned source binding.
 
     The custom 2027 sidecar is not an articulation descriptor. Keep it byte-for-
-    byte, and retain every primitive of its moving and detector bodies instead
-    of relying on the 2026 role metadata (which these source meshes lack).
+    byte, and retain every primitive of its moving and detector bodies. The
+    source meshes carry no semantic role metadata to select them by.
     """
     manifest = json.loads((root / 'manifest.json').read_text())
     descriptor = manifest.get('rmuc2027_bindings')
     if not descriptor:
-        if manifest.get('season') == '2027':
-            raise ValueError('2027 optimization requires a bound source package')
-        return {}
+        raise ValueError('optimization requires a bound 2027 source package')
     path = (root / descriptor['file']).resolve()
     if not path.is_relative_to(root.resolve()) or digest(path) != descriptor['sha256']:
         raise ValueError('2027 binding checksum/path mismatch')
@@ -124,13 +122,13 @@ def main():
     parser.add_argument('--map-tools', type=Path, required=True)
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--settings', type=Path, default=Path(__file__).with_name('field-detail-standard.json'))
+    parser.add_argument('--settings', type=Path, default=Path(__file__).with_name('field-detail-rmuc2027.json'))
     args = parser.parse_args()
     source, output, producer = args.input.resolve(), args.output.resolve(), args.map_tools.resolve()
     if output.exists() or output.is_relative_to(source):
         parser.error('output must be new and outside the input checkpoint')
     sys.path.insert(0, str(producer / 'python'))
-    from simplify_package import simplify_glb, safe_path, scene_triangles, protected
+    from simplify_package import simplify_glb, safe_path, scene_triangles
     from gltf_scene import read_glb, accessor
     if importlib.metadata.version('meshoptimizer') != '0.2.30a0':
         parser.error('requires meshoptimizer==0.2.30a0')
@@ -141,8 +139,7 @@ def main():
                   'script_sha256': digest(Path(__file__)),
                   'producer_files': {p.name: digest(p) for p in sorted((producer / 'python').glob('*.py'))},
                   'dependencies': {p: importlib.metadata.version(p) for p in ('meshoptimizer', 'numpy', 'scipy', 'vtk', 'Pillow')},
-                  'protection_policy': ('retain all 2027 moving/detector bodies, materials and joint metadata'
-                                        if preservation else 'simplify mechanical dart carriage; retain primitive optics, artwork and joint metadata'),
+                  'protection_policy': 'retain all 2027 moving/detector bodies, materials and joint metadata',
                   'measurement_reference': 'input checkpoint, not STEP; upstream errors are not erased',
                   'input_manifests': {}, 'assets': {}}
     with tempfile.TemporaryDirectory(prefix='field-detail-', dir=output.parent) as temporary:
@@ -154,13 +151,6 @@ def main():
             path = stage / scope / 'manifest.json'
             manifest = json.loads(path.read_text())
             provenance['input_manifests'][scope] = {'sha256': digest(path), 'manifest': copy.deepcopy(manifest)}
-            descriptor = manifest.get('articulation')
-            sidecar_path = safe_path(path.parent, descriptor['file']) if descriptor else None
-            sidecar = None
-            if sidecar_path:
-                if digest(sidecar_path) != descriptor['sha256']:
-                    raise ValueError('articulation checksum mismatch')
-                sidecar = json.loads(sidecar_path.read_text())
             for name, entry in manifest['assets'].items():
                 config = {**settings['defaults'], **settings.get('assets', {}).get(name, {})}
                 records = {}
@@ -172,9 +162,6 @@ def main():
                         raise ValueError(f'{name}/{kind} checksum mismatch')
                     if not config.get('enabled', True):
                         continue
-                    binding = sidecar['assets'].get(name, {}).get('files', {}).get(kind) if sidecar else None
-                    if binding and (binding['sha256'] != before_hash or binding['file'] != entry[kind]):
-                        raise ValueError('articulation file mismatch')
                     selectors = [*config.get(kind + '_preserve', ()),
                                  *preservation.get((scope, name, kind), ())]
                     arguments = (config[kind + '_error_mm'], config[kind + '_sampled_limit_mm'],
@@ -186,29 +173,21 @@ def main():
                             raise ValueError('shared mesh has conflicting simplification settings')
                         record = copy.deepcopy(record)
                     else:
-                        record = simplify_glb(mesh, arguments[0], binding, arguments[1],
-                                              arguments[2], arguments[4], arguments[3],
-                                              protection_policy=lambda metadata: protected(metadata) and not
-                                              (metadata.get('id') == 'base.dart_target.carriage'))
+                        record = simplify_glb(mesh, arguments[0], None, arguments[1],
+                                              arguments[2], arguments[4], arguments[3])
                         processed[mesh] = (arguments, copy.deepcopy(record))
-                    if preservation:
-                        verify_preserved(safe_path(source / scope, entry[kind]), mesh,
-                                         selectors, read_glb, accessor)
+                    verify_preserved(safe_path(source / scope, entry[kind]), mesh,
+                                     selectors, read_glb, accessor)
                     record['input_sha256'] = before_hash
                     record['output_sha256'] = digest(mesh)
                     records[kind] = record
                     entry[kind + '_sha256'] = record['output_sha256']
                     entry['triangles' if kind == 'visual' else 'collision_triangles'] = record['after_triangles']
-                    if binding:
-                        binding['sha256'] = record['output_sha256']
                     print(f'{name}/{kind}: {record["before_triangles"]:,} -> {record["after_triangles"]:,}', flush=True)
                 if records:
                     entry['mesh_simplification'] = {kind: {k: v for k, v in record.items() if k != 'primitives'} for kind, record in records.items()}
                     entry['collision_method'] = records['collision']['method']
                     provenance['assets'][f'{scope}/{name}'] = {'upstream': upstream, 'pass': records}
-            if sidecar:
-                write_json(sidecar_path, sidecar)
-                descriptor['sha256'] = digest(sidecar_path)
             manifest.pop('reference_equipment', None)
             write_json(path, manifest)
         minimap = Path(__file__).with_name('generate-minimap.py')

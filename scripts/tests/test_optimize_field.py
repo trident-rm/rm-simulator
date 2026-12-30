@@ -80,12 +80,13 @@ class Rmuc2027ProtectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'checksum/path'):
                 module.rmuc2027_preservation(root, lambda path: self.fail('must not read geometry'))
 
-    def test_unbound_2027_cannot_use_2026_protection_policy(self):
+    def test_unbound_package_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / 'manifest.json').write_text('{"season":"2027"}')
-            with self.assertRaisesRegex(ValueError, 'requires a bound'):
-                module.rmuc2027_preservation(root, lambda path: None)
+            for manifest in ('{}', '{"season":"2027"}'):
+                (root / 'manifest.json').write_text(manifest)
+                with self.assertRaisesRegex(ValueError, 'requires a bound'):
+                    module.rmuc2027_preservation(root, lambda path: None)
 
     @unittest.skipUnless(importlib.util.find_spec('numpy'), 'run with rm-map-tools Python for exact-geometry check')
     def test_retained_detector_vertex_mutation_fails_even_when_metadata_matches(self):

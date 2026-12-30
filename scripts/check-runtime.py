@@ -5,27 +5,18 @@
 
 from pathlib import Path
 import argparse
-import json
 import subprocess
 import shutil
 
 
 def main(argv=None):
-    """Reject season switches and exercise current rules without default features."""
+    """Exercise the native rules without default features."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', default='test', help='Cargo build profile (default: test)')
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent.parent
     rust = "mbx" if shutil.which("mbx") else "cargo"
-    metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
-        cwd=root, text=True,
-    ))
-    for package in metadata["packages"]:
-        if any(name.startswith("season-") for name in package["features"]):
-            raise RuntimeError(f"{package['name']} still exposes season switches")
     for package, test_filter in [
-        ("rm-sim-gameplay", "season::tests"),
         ("rm-sim-gameplay", "rmuc_2027::"),
         ("rm-sim-gameplay", "rmul_2027::"),
         ("rm-sim-world", "rmul_2027::tests"),

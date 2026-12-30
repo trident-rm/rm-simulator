@@ -5,7 +5,6 @@
 import contextlib
 import importlib.util
 import io
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -96,10 +95,9 @@ class AffectedTests(unittest.TestCase):
 
 class RuntimeProfileTests(unittest.TestCase):
     def test_every_runtime_command_uses_requested_profile(self):
-        with patch.object(runtime.subprocess, 'check_output', return_value=json.dumps({'packages': []})), \
-             patch.object(runtime.subprocess, 'run') as run:
+        with patch.object(runtime.subprocess, 'run') as run:
             runtime.main(['--profile', 'release'])
-        self.assertEqual(run.call_count, 8)
+        self.assertEqual(run.call_count, 7)
         for call in run.call_args_list:
             command = call.args[0]
             self.assertEqual(command[command.index('--profile') + 1], 'release')

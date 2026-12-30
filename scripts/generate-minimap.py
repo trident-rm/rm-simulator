@@ -21,11 +21,8 @@ def digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    local = Path(__file__).resolve().parents[1] / 'local-assets/field'
-    versioned = Path(__file__).resolve().parents[1] / 'field'
-    default_assets = next((path for path in (local, versioned) if (path / 'manifest.json').is_file()),
-                          Path.home() / 'dev/RM/assets/rm2026-field')
-    parser.add_argument('--cad-assets', type=Path, default=default_assets)
+    parser.add_argument('--cad-assets', type=Path,
+                        default=Path(__file__).resolve().parents[1] / 'field-2027')
     parser.add_argument('--map-tools', type=Path, default=Path(__file__).resolve().parents[2] / 'rm-map-tools')
     parser.add_argument('--width', type=int, default=1536)
     args = parser.parse_args()
@@ -37,7 +34,7 @@ def main():
     root = args.cad_assets
     manifest_paths = [root / 'manifest.json', root / 'equipment/manifest.json']
     manifests = [(p, json.loads(p.read_text())) for p in manifest_paths]
-    floor_z = manifests[0][1].get('floor_top_source_z_m', -1.5304)
+    floor_z = manifests[0][1]['floor_top_source_z_m']
     # Same source-arena origin as cad_assets::cad_point_to_flu.
     origin = np.array([0., 1.6243436, floor_z])
     triangles, colors = [], []

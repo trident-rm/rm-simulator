@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-"""Apply the rm-map-tools 2026-12-17 Outpost fixes to a fresh copy of a field.
+"""Apply the rm-map-tools 2026-12-17 Outpost fix to a fresh copy of a field.
 
 Use the Python environment and modules from rm-map-tools commit 41b4abb.
-The archived 2026 field also needs the original, unsimplified donor package.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -24,45 +22,6 @@ def digest(path):
 
 def write_json(path, data):
     path.write_text(json.dumps(data, indent=2) + '\n')
-
-
-def restore_bars(root, manifest, tools, donor):
-    from gltf_scene import read_glb, write_glb
-    from semantic_reconstruction import add_reconstruction
-
-    entry = manifest['assets']['outpost']
-    visual = root / 'outpost.glb'
-    sidecar = root / 'articulation.json'
-    rules = tools / 'rules/semantics-legacy-field.json'
-    if (digest(visual) != entry['visual_sha256']
-            or entry['visual_sha256'] != '4ff3c93cdbd3695e883d8d29f631114ae38c5220a63c45edc97f67fb02d2d582'
-            or digest(sidecar) != manifest['articulation']['sha256']
-            or digest(rules) != '47eeb7467250abc06fac5a90da1020077f91355adaab11acc33fe9cf252a907c'):
-        raise ValueError('expected rm2026-final and the December 17 reconstruction rules')
-    data = json.loads(sidecar.read_text())
-    binding = data['assets']['outpost']['files']['visual']
-    additions = json.loads(rules.read_text())['assets']['outpost']['geometry_additions']
-    doc, binary = read_glb(visual)
-    first = len(doc['nodes'])
-    doc, binary, resolved = add_reconstruction(doc, binary, {'geometry_additions': additions}, donor)
-    added = 0
-    for index, record in enumerate(resolved['nodes'], first):
-        node = doc['nodes'][index]
-        metadata = record['metadata']
-        node['extras']['rm'] = metadata
-        binding['nodes'].append({'id': metadata['id'], 'node': index, 'metadata': metadata})
-        binding['collision_exclusions'].append({'node': index})
-        for primitive in doc['meshes'][node['mesh']]['primitives']:
-            added += doc['accessors'][primitive['indices']]['count'] // 3
-    if len(resolved['nodes']) != 3 or added != 660:
-        raise ValueError('expected three visual bar pairs')
-    write_glb(visual, doc, binary)
-    entry['visual_bytes'] = visual.stat().st_size
-    entry['triangles'] += added
-    entry['bar_reconstruction'] = {'rules_sha256': digest(rules), 'added_triangles': added}
-    entry['visual_sha256'] = binding['sha256'] = digest(visual)
-    write_json(sidecar, data)
-    manifest['articulation']['sha256'] = digest(sidecar)
 
 
 def align_outpost(root, manifest):
@@ -127,7 +86,6 @@ def main():
     parser.add_argument('--map-tools', type=Path, required=True)
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--donor', type=Path, help='Original rm2026-field for the archived package')
     args = parser.parse_args()
     if args.output.exists() or args.output.resolve().is_relative_to(args.input.resolve()):
         parser.error('use a new output directory outside the input')
@@ -137,18 +95,9 @@ def main():
         root = Path(temp) / 'field'
         shutil.copytree(args.input, root)
         manifest = json.loads((root / 'manifest.json').read_text())
-        if 'rmuc2027_bindings' in manifest:
-            align_outpost(root, manifest)
-        elif args.donor:
-            restore_bars(root, manifest, args.map_tools, args.donor)
-            write_json(root / 'manifest.json', manifest)
-            subprocess.run(
-                [sys.executable, Path(__file__).with_name('generate-minimap.py'),
-                 '--map-tools', args.map_tools, '--cad-assets', root],
-                check=True, stdout=subprocess.DEVNULL,
-            )
-        else:
-            parser.error('the 2026 archive requires --donor')
+        if 'rmuc2027_bindings' not in manifest:
+            parser.error('the input must be a bound RMUC 2027 field')
+        align_outpost(root, manifest)
         root.rename(args.output)
     print(args.output.resolve())
 

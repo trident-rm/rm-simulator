@@ -152,7 +152,7 @@ def main():
             f"rm-simulator {args.version} ({args.target})\n\n"
             "Extract the entire ZIP. Run bin/rm-simulator (Windows: bin/rm-simulator.exe).\n"
             "Run bin/rm-sim-server for a headless host.\n"
-            "The runtime field is field-2027/. For RMUC 2026 use Git tag rm2026-final.\n"
+            "The RMUC runtime field is field-2027/.\n"
             "This is the standalone build; Steam integration is disabled.\n"
             "Linux requires glibc 2.39+ and graphics/display drivers.\n"
             "macOS binaries are ad-hoc signed, not notarized.\n"
