@@ -155,8 +155,13 @@ def run(client, screenshots=None):
 
     # Defending Fortress benefits use historical Base loss after a repair.
     park("Red"); park("Blue"); start()
+    # Destruction leaves Blue temporary control, so Red still has to capture the
+    # territory before Blue's Fortress takes effect.
     world({"Referee":{"SetOutpostHp":{"outpost":1,"hp":0}}})
-    step(5 * 128)
+    place("Red", positions(zone("Blue", "CentralHighland"))[0])
+    step(6 * 128)
+    check({"/rmuc_2027/control/state/territories/1/control":{"Full":"Red"}})
+    park("Red")
     for hp in [4000, 10000]:
         world({"Referee":{"SetBaseHp":{"team":"Blue", "hp":hp, "shield_hp":0}}})
     a,b = positions(zone("Blue", "Fortress"))
