@@ -326,6 +326,19 @@ pub(crate) fn run_with_args(mut args: crate::args::Args) -> AppExit {
             }
         }
     }
+    #[cfg(all(feature = "vision-loopback", unix))]
+    if let Some(directory) = &args.vision_export {
+        match crate::vision_export::start(directory) {
+            Ok(export) => {
+                app.insert_resource(export)
+                    .add_plugins(crate::vision_export::VisionExportPlugin);
+            }
+            Err(error) => {
+                eprintln!("cannot start vision export: {error:#}");
+                return AppExit::error();
+            }
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(crate::video_capture::VideoCapturePlugin);
     #[cfg(target_arch = "wasm32")]

@@ -144,6 +144,11 @@ pub struct Args {
     #[cfg(feature = "referee-link")]
     #[arg(long, num_args = 0..=1, default_missing_value = "127.0.0.1:3334")]
     pub referee_video: Option<std::net::SocketAddr>,
+    /// Export gimbal camera frames to local sockets in this directory for an
+    /// external vision program (`vision-loopback` feature, Unix only).
+    #[cfg(all(feature = "vision-loopback", unix))]
+    #[arg(long, value_name = "DIR")]
+    pub vision_export: Option<std::path::PathBuf>,
     /// Window presentation; headless still renders on the GPU.
     #[arg(long, value_enum, default_value_t = WindowMode::Normal)]
     pub window_mode: WindowMode,

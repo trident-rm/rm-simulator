@@ -46,6 +46,8 @@ mod title;
 mod ui_theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_capture;
+#[cfg(all(feature = "vision-loopback", unix))]
+mod vision_export;
 mod zone_debug;
 
 #[cfg(target_arch = "wasm32")]

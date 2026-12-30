@@ -57,6 +57,7 @@ Git history.
 | Command-line options, controls and interface | [App options](app-options.md) |
 | App automation, headless rendering and screenshots | [Console](console.md) |
 | Transport-independent referee DTOs/mocks and custom-client link | [Referee link](referee-link.md) |
+| Gimbal camera frames for an external vision program | [Vision loopback](vision-loopback.md) |
 | Packet metadata and local channel diagnostics | [Network tracing](network-tracing.md) |
 | RMUC 2027 source partitions, runtime build and visual review | [2027 field](rmuc2027-field.md) |
 | Field package layout, discovery, composition, collision | [Field package](field-package.md) |

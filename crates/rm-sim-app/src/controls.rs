@@ -387,6 +387,19 @@ fn driving_cradle(
     gimbal_poses(pose_flu(chassis.pose), pose_flu(chassis.turret)).1
 }
 
+/// Camera lens relative to the gimbal pitch pivot, in Bevy axes and metres.
+pub(crate) fn camera_offset(config: &rm_sim_world::ChassisConfig) -> Vec3 {
+    if let Some(a) = &config.articulation {
+        rm_sim_render::flu_position(a.camera_offset_m)
+    } else if let Some(folding) = &config.folding {
+        rm_sim_render::flu_position(folding.camera_offset_m)
+    } else if config.team_cad {
+        rm_sim_render::team_robot::camera_eye()
+    } else {
+        rm_sim_render::chassis::camera_eye(config.turret_half_m.map(|v| v as f32))
+    }
+}
+
 /// Sample mouse aim and camera mode before assist and chassis input. Mouse
 /// motion applies only while capture is held and no panel blocks input.
 #[allow(clippy::too_many_arguments)]
@@ -449,19 +462,7 @@ pub fn drive_camera(
     } else {
         // The eye rides the camera block on the pitch stage, so it rolls
         // with the gimbal on a tilted chassis while looking along the aim.
-        player.position = mount.translation
-            + mount.rotation
-                * if let Some(a) = &chassis.config.articulation {
-                    rm_sim_render::flu_position(a.camera_offset_m)
-                } else if let Some(folding) = &chassis.config.folding {
-                    rm_sim_render::flu_position(folding.camera_offset_m)
-                } else if chassis.config.team_cad {
-                    rm_sim_render::team_robot::camera_eye()
-                } else {
-                    rm_sim_render::chassis::camera_eye(
-                        chassis.config.turret_half_m.map(|v| v as f32),
-                    )
-                };
+        player.position = mount.translation + mount.rotation * camera_offset(&chassis.config);
         player.position = session.corrected_eye(player.position);
         **camera = Transform::from_translation(player.position).with_rotation(mount.rotation);
     }

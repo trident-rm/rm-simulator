@@ -12,6 +12,11 @@
   power limits. Robots used to creep downhill at 15 to 40 mm/s on a 2.2 degree
   floor. Defeated, unpowered and direct-torque robots still roll.
 
+- Add the optional `vision-loopback` feature. `--vision-export DIR` sends gimbal
+  camera frames with calibration, simulation time and the drawn gimbal pose to a
+  vision program on the same machine. See
+  [docs/vision-loopback.md](docs/vision-loopback.md).
+
 - Remove the remaining RMUC 2026 support. Field manifests must declare season
   `2027` and `floor_top_source_z_m`. Drop `--big-rune`, `--no-rune`,
   `--outpost-speed-rad-s`, `--rune-flash-hz` and `--rune-flashes`, which had no
