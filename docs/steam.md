@@ -46,7 +46,7 @@ For a local development package:
 
 ```sh
 python3 scripts/package-steam.py --profile dev --app-id 480 --development --output dist/steam-dev
-./dist/steam-dev/run.sh --cad-assets /path/to/rm2026-field
+./dist/steam-dev/run.sh --cad-assets /path/to/field-2027
 ```
 
 On Windows use `run.cmd`. On Linux and macOS use `run.sh`. The scripts set the App

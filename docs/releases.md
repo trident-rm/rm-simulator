@@ -167,7 +167,6 @@ MIT/Apache-licensed simulator code. Original STEP inputs are not imported.
 
 `scripts/release-field-2027.json` pins every active package file by SHA-256.
 The source commit fixes both this inventory and the corresponding LFS object IDs.
-The historical 2026 package and inventory are preserved at `rm2026-final`.
 
 ```sh
 git lfs install

@@ -40,10 +40,7 @@ artwork dimension. Chassis artwork faces outward along local FLU +x and sits
 
 The app selects `1` for its hero prototype, `3` for infantry, and `O` for
 outposts. Other patterns are available through the renderer's `ArmorPattern`.
-The external base package uses `Bs` on its dart plate, three upper modules and
-three lower modules. `scripts/apply-base-armor-artwork.py` adds the fitted
-placements from `docs/base-armor-artwork.json` to the checksummed GLB. Guard and
-engineer robots are not added by this artwork change.
+No tracked field package uses the `Bs` base sprite.
 
 The pattern is passive white printing with zero emission. It remains white
 during strikes and after defeat; only the light bars flash grey or stop emitting. Their off-state diffusers

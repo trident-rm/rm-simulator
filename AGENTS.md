@@ -21,9 +21,8 @@ source file.
 | RMUC 2027 runtime adapter and candidate inspection | `docs/rmuc2027-field.md` |
 | Field package layout, discovery, composition, collision | `docs/field-package.md` |
 | Build, test, release and commit workflow | `docs/development.md`, `CONTRIBUTING.md` |
-| Current rule sources and historical archive | `docs/referee-rules.md` |
 | RM2027 manuals, interpretation and unresolved requirements | `docs/rules-2027.md` |
-| Current competitions, archived seasons and admission | `docs/seasons.md` |
+| Supported competitions and package admission | `docs/seasons.md` |
 | Standalone gameplay engine and its live integration | `docs/gameplay.md` |
 | Crate ownership, ticks, restore, ECS | `docs/architecture-refactor.md` |
 | Standalone physical runtime and participant composition | `docs/physical-runtime.md` |
@@ -46,12 +45,11 @@ two disagree, this file wins.
   Infantry 1v1 authorities with the official source-backed
   `field-rmul-2027-3v3/` and `field-rmul-2027-1v1/` packages.
   RMUL never loads or relabels RMUC CAD; RFID antennas remain approximate. There are no season
-  Cargo features. The final dual-season revision is tagged `rm2026-final`.
-  The 2026 runtime engines and field package are removed; shared data types,
-  model descriptors and physics remain. Never reintroduce a 2026 execution path. The supplied 2027 manuals
+  Cargo features. RMUC 2026 support is removed and preserved only at Git tag
+  `rm2026-final`; never reintroduce a 2026 path. The supplied 2027 manuals
   (2026-10-15) are interpreted in `docs/rules-2027.md`; RMUC and RMUL require
   distinct competition/revision identities. See `docs/seasons.md` for runtime
-  admission, archive instructions and retained internal boundaries.
+  admission.
 - **Rules source.** Current rules use the supplied RMUC 2027 V1.0.0 manuals
   (2026-10-15), interpreted in `docs/rules-2027.md`. Historical physical model
   dimensions retain their original 2026 citations. Cite section, table or figure
@@ -63,14 +61,8 @@ two disagree, this file wins.
   outpost geometry, CAD scene handling and armor artwork masks were copied
   from `rm-vision-sim` with their provenance notices. Never add a path or git
   dependency on those crates; copy code and keep its provenance notice.
-- **CAD colours.** The default package's arena comes from DJI's V1.2.0
-  STEP, which styles every arena face (white surfaces, dark grey slab and
-  plate tops, beige plate sides, red and blue marking sheets); those colours
-  are glTF materials and must be shown as they are. The V2.0.0 STEP styles
-  every arena solid and face in the exporter's unpainted yellow-tinted
-  cream, with flush cream markings; the renderer's scenery override
-  recolours that cream only (`is_unpainted`), never white or painted
-  materials. A re-export of V2.0.0 cannot add colour the STEP lacks.
+- **CAD colours.** The packages keep the source CAD colours as glTF materials;
+  the renderer and benchmark show them as they are.
 - **Chassis per player, a referee, two teams.** Pilots own one addressed chassis;
   spectators and referees own none. The host enforces ownership, weapon cadence
   and authoritative muzzle poses. IDs are never reused. The native 2027 Match
@@ -91,12 +83,12 @@ loader and the licensing rules depend on the split.
 | `assets/` | yes | Build input embedded with `include_bytes!`: armor-atlas artwork masks, the outpost mask and their sources. Small and CAD-free. |
 | `crates/rm-sim-server/assets/` | yes | Build input embedded with `include_bytes!`: the protocol 32 checkpoint ZSTD dictionary. |
 | `local-assets/` | no | Gitignored development scratch: extracted `field` package, dated `field.before-*` backups, coarse/preview exports, harness reports. Never source; not referenced from committed code. |
-| `~/dev/RM/assets/` | outside the repo | Historical home-directory field installs for offline tools; no runtime fallback. Not this repository's `assets/`. |
+| `~/dev/RM/assets/` | outside the repo | Home-directory field installs for offline tools; no runtime fallback. Not this repository's `assets/`. |
 
 The runtime field is versioned in `field-2027/` through Git LFS with its
 upstream ownership notice retained. `--cad-assets` overrides discovery;
 otherwise the loader checks `field-2027/` beside `bin/` and in the checkout.
-App/server sessions reject 2026 CAD. Historical `field/` is archived at `rm2026-final` and removed from main. Files are
+Every manifest must declare season `2027`; a missing or other season is rejected. Files are
 verified against SHA-256 in both manifests. The manifest's
 `floor_top_source_z_m` is the slab top in the arena frame. Keep original STEP
 files and intermediate exports outside Git; only approved packages belong in
@@ -164,19 +156,18 @@ Native ROS checks run separately; keep the ordinary workspace ROS-free.
 | `crates/sim-engine` | Solver-free core: FLU poses, exact step durations, immutable query records, source surfaces/convex hulls, primitive/body/inertial/joint descriptions, immutable assembly trees, motor commands, drive requests and scalar wheel laws. Depends only on numerical/serialization libraries; never on Rapier/Parry, other simulator crates, Bevy, networking or a host clock. |
 | `crates/sim-physics` | Generic concrete Rapier runtime, cooked resources, physical body/joint bindings, optional contacts, physical sessions and carrier/mount pose observations. Depends only on `sim-engine` among simulator crates. No RM dependency, including tests. The opt-in `rapier-extension` backend API serves trusted participant adapters. |
 | `crates/rm-sim-physics` | RoboMaster physical extension over `sim-physics`: chassis, projectile, payload, armor and prescribed mechanism adapters, shared RM geometry, sensor acquisition and `RobotSession`. Uses the explicit Rapier extension API to preserve one native scene and original slice ordering. No gameplay, world, server, networking or Bevy dependency. Compatibility runtime/cooking/carrier paths re-export generic types. |
-| `crates/rm-sim-world` | Complete `Field` facade, rune activation, outpost/base HP, referee integration and `scoring.rs` detection/damage. Coordinates physics on explicit ticks and restores the whole world. `session.rs` exposes trusted `MatchSession` stepping, control, truth, match checkpoints and seeded resets (`Session` remains an alias). `rule_adapters.rs` shares borrowed RFID observations and contact gates with standalone callers, without owning a second clock or authority. Re-exports existing physical types through compatibility modules. |
+| `crates/rm-sim-world` | Complete `Field` facade, native RMUC/RMUL authority integration and `scoring.rs` detection/damage. Coordinates physics on explicit ticks and restores the whole world. `session.rs` exposes trusted `MatchSession` stepping, control, truth, match checkpoints and seeded resets (`Session` remains an alias). `rule_adapters.rs` shares borrowed RFID observations and contact gates with standalone callers, without owning a second clock or authority. Re-exports existing physical types through compatibility modules. |
 | `crates/rm-sim-control` | Shared navigation planning/following and source assembly planning over assets/physics/gameplay descriptions. No world, server, networking, Bevy or rendering dependency; no clock, threads or actuation authority. Server owns bounded workers and world input/output projection. |
 | `crates/rm-sim-presentation` | Borrowed RoboMaster snapshots and caller time into render appearances; no host, transport, input, window or session ownership. |
 | `crates/sim-render` | Generic passive Bevy visual instances, FLU conversions, camera appearance and explicit generated-light material registration. No RM, physics, world, host or networking dependency. |
-| `crates/rm-sim-render` | RoboMaster visual extension over `sim-render`, with compatibility re-exports for existing generic imports. Bevy scene. `cad.rs` (glTF scenery and roles), `rune.rs` and `outpost.rs` (light overlays with lit and struck materials), `projectile.rs` (pooled projectile spheres), `chassis.rs` (body, armor lights, omni wheels, two-axis gimbal), `sync.rs` (`SceneState` in, transforms and materials out), `lighting.rs`. Never depends on the world crate. |
-| `crates/rm-sim-server` | Bevy-free glue and the `rm-sim-server` binary. asset compatibility imports (verified CAD loading and collision geometry supplied by `rm-sim-assets`), `compression.rs` (the self-identifying wire framing for non-checkpoint messages: ZSTD or, for the loopback transport, raw), `math.rs` (wxyz quaternion and column-major matrix helpers, the glTF root pose convention), `layout.rs` (rune hubs, outpost origins, terrain into the field, team spawn slots and the `ChassisSpawner`, `FieldConfig` from options), `simulation.rs` (`Simulation`: paused flag, bounded real-time advance, command application, chassis spawning per player), `protocol.rs` (`ClientMessage`/`ServerMessage`, roles), `host.rs` (single-owner simulation worker, roster and command authority), `net.rs` (the GNS UDP sockets, the in-process owner's loopback codec link, peer delivery and `Client`), `network_trace.rs` (bounded metadata tracing and local counters), `udp_codec.rs` (the per-peer UDP codec with no socket in it: fragment framing, reassembly, input batches, delta coding and pacing, all on an explicit `now`), `gns_transport.rs` (the GNS sockets that drive that codec), `scripted_link.rs` (a deterministic datagram link with scripted loss, reordering, duplication, delay and blackouts, for tests), `host_args.rs` (the field, rune, weapon and chassis options a host accepts, shared with the app's command line), `workload.rs` (the deterministic no-CAD field the bandwidth probe and the measurement examples drive), `http.rs` and `panel.html` (minimal HTTP/1.1 server and the referee page), `main.rs` (headless binary). Depends on the world crate; the only place besides the app that reads host time. |
+| `crates/rm-sim-render` | RoboMaster visual extension over `sim-render`, with compatibility re-exports for existing generic imports. Bevy scene. `cad.rs` (glTF scenery and roles), `rune.rs` (rune light overlays) and `outpost.rs` (outpost armor models), `projectile.rs` (pooled projectile spheres), `chassis.rs` (body, armor lights, omni wheels, two-axis gimbal), `sync.rs` (`SceneState` in, transforms and materials out), `lighting.rs`. Never depends on the world crate. |
+| `crates/rm-sim-server` | Bevy-free glue and the `rm-sim-server` binary. asset compatibility imports (verified CAD loading and collision geometry supplied by `rm-sim-assets`), `compression.rs` (the self-identifying wire framing for non-checkpoint messages: ZSTD or, for the loopback transport, raw), `math.rs` (wxyz quaternion and column-major matrix helpers, the glTF root pose convention), `layout.rs` (terrain into the field, team spawn slots and the `ChassisSpawner`, `FieldConfig` from options), `simulation.rs` (`Simulation`: paused flag, bounded real-time advance, command application, chassis spawning per player), `protocol.rs` (`ClientMessage`/`ServerMessage`, roles), `host.rs` (single-owner simulation worker, roster and command authority), `net.rs` (the GNS UDP sockets, the in-process owner's loopback codec link, peer delivery and `Client`), `network_trace.rs` (bounded metadata tracing and local counters), `udp_codec.rs` (the per-peer UDP codec with no socket in it: fragment framing, reassembly, input batches, delta coding and pacing, all on an explicit `now`), `gns_transport.rs` (the GNS sockets that drive that codec), `scripted_link.rs` (a deterministic datagram link with scripted loss, reordering, duplication, delay and blackouts, for tests), `host_args.rs` (the field, rune, weapon and chassis options a host accepts, shared with the app's command line), `workload.rs` (the deterministic no-CAD field the bandwidth probe and the measurement examples drive), `http.rs` and `panel.html` (minimal HTTP/1.1 server and the referee page), `main.rs` (headless binary). Depends on the world crate; the only place besides the app that reads host time. |
 | `crates/rm-sim-app` | The `rm-simulator` binary. `main.rs` (app wiring), `args.rs` (clap arguments), `loading.rs` (the `Screen` state and the match lifecycle: entering `Screen::Loading` with a `JoinRequest` prepares a session on a worker behind a splash, `Screen::InMatch` unlocks gameplay, a `LeaveRequest` or any failure tears the match down to `Screen::Title`), `staging.rs` (connected side/robot/position selection over the real scene; deployment uses the host protocol), `title.rs` (the title screen, its `Page` sub-state and the remembered fields; every choice becomes the arguments a command line would have given), `session.rs` (`Session` over a `Client` for both embedded and remote hosts, prediction state and match keys), `controls.rs` (gimbal camera, drive and fly, gun, mouse capture), `scene.rs` (CAD instances, overlay spawning, world-to-scene adaptation and flashes), `hud.rs` (overlay text), `debug.rs` (collision wireframe view), `screenshot.rs` (`--screenshot`), `frames.rs` (FLU-to-Bevy conversions). |
 | `crates/rm-sim-bench` | Standalone fixed-camera visual CAD benchmark. Shares renderer and graphics presets; never depends on physics, world, server or gameplay. GPU timestamp readbacks, CPU frame distributions, settings cases and optional raw output. See `docs/render-benchmark.md`. |
 | `scripts/check-module-dependencies.py` | Asserts the crate boundaries above. |
 | `scripts/check-mpl-compliance.py` | Asserts every resolved MPL-2.0 dependency is allowlisted in `deny.toml`, named at its locked version in `NOTICE.md`, and unmodified. |
 | `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSES/MPL-2.0.txt` | The workspace's dual license and the vendored MPL-2.0 text. |
 | `README.md`, `CHANGELOG.md`, `NOTICE.md` | User docs, user-visible changes, licensing and provenance of reused code. |
-| `docs/referee-rules.md` | Digest of the rulebook clauses the referee implements (clock, rune opportunities, buffs, outposts), with section and table numbers; read it before the PDF and update it when a rule changes. |
 
 ## Architecture rules
 
@@ -277,8 +268,7 @@ not a refactor.
   quaternions (`Pose`). Bevy is right/up/back. Convert only at the renderer
   boundary with `apply_pose`, `flu_position`, `flu_vector` and
   `pose_from_transform`. The playing floor top is at height zero. Red's
-  half is +x and blue's is −x (the V1.2.0 CAD paints its red markings
-  there); `layout::side_team`, `rune_team` and `outpost_team` derive
+  half is +x and blue's is −x; `layout::side_team` derives
   ownership from that, and the render `TeamColor` follows it.
 - **Time.** World time advances only through explicit ticks (`tick_ns()`,
   defaulting to 128 Hz (7.8125 ms per tick). In-process physics/world sessions
@@ -324,20 +314,11 @@ not a refactor.
   order and are detected/scored by the world at the end of each tick.
   Scoring faces are `TargetFace` poses with +x the outward normal, +y width,
   +z height.
-- **Ground.** The default (V1.2.0) floor slab is flat at height zero with
-  the terrain plates standing on it. The V2.0.0 slab is crowned: about
-  0.11 m below the reference height along the centre line, falling to about
-  0.32 m below at the side walls, with height zero at the small level pads
-  near (±12.8, ±3.0) m. Never assume a floor height; ask the collision mesh
-  (`CollisionMesh::ground_height_below`). Both releases put a hex-marked
-  truncated pyramid on the centre line at x ≈ ±6.3..8.5 m (1.5 × 1.0 m
-  top, 0.15 m high, 17° ramps; the default spawn faces the red-side one).
-  The 起伏路段 undulating road, a 2.4 × 2.1 m strip of waves about 70 mm
-  high on the 0.2 m deck near each side wall (x ≈ 6.3..8.7, y ≈ 5.4..7.5 m
-  and its point mirror), is modelled only in the V2.0.0 STEP; the default
-  package carries those two V2.0.0 solids grafted onto its flat deck (the
-  manifest's `grafted` entry), so both maps have it. The passages under the
-  base highland decks have 0.65 m of clearance in both.
+- **Ground.** The RMUC 2027 floor is crowned: near height zero along the centre
+  line, falling to about 0.21 m below it near the side walls. The RMUL floors
+  are flat at height zero. Never assume a floor height; ask the collision mesh
+  (`CollisionMesh::ground_height_below`). Manifests must state
+  `floor_top_source_z_m`.
 
 ## Code rules
 

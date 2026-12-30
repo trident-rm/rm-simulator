@@ -10,8 +10,7 @@ Discovery checks beside installed `bin/` and then the checkout;
 See [2027 integration](rmuc2027-field.md#default-bound-repaired-low-package).
 
 The directory and collision contracts below are shared with offline tools.
-Historical 2026 composition and deployment instructions are archived at
-`rm2026-final`. Its `field/` package and inventory have been removed from main.
+Every manifest must declare `"season": "2027"` and `floor_top_source_z_m`.
 The active pipeline pins `scripts/release-field-2027.json`; `just field-check`
 verifies it and both `scripts/release-field-rmul-2027-*.json` inventories.
 
@@ -19,15 +18,15 @@ verifies it and both `scripts/release-field-rmul-2027-*.json` inventories.
 
 Text and paint can be exported as native glTF texture patches. Their PNGs,
 UVs and alpha-mask materials are embedded in the GLBs; no texture sidecar loader
-is needed. Textured CAD materials retain their exported appearance. Package composition and sidecar bindings are documented in
+is needed. Textured CAD materials retain their exported appearance. Sidecar bindings are documented in
 [semantic assets](semantic-assets.md). See [field detail](field-detail.md) for
 rebuilding a simplified package; use loader counts and manifest hashes when
 comparing packages.
 
 The simulator supports rm-map-tools semantic packages: exported joint frames,
 stable IDs and fixed geometry drive animation and collision selection. See
-[Semantic assets](semantic-assets.md) for package composition, running this
-version, geometry counts and remaining fitted detector data.
+[Semantic assets](semantic-assets.md) for the sidecar contract and remaining
+fitted detector data.
 
 ## Independent equipment instances
 
@@ -216,26 +215,12 @@ supported analytic shape in this initial field contract.
 
 ## Terrain
 
-The V1.2.0 floor slab is flat at height zero and the
-terrain plates (the centre-line plateaus at x ≈ ±6.3..8.5 m, the 起伏路段
-undulating roads near the side walls, ramps, the central highland, covered
-passages) stand on it. The V2.0.0 slab is crowned
-instead: about 0.11 m below the reference height along the centre line,
-falling to about 0.32 m below at the side walls, with height zero at its
-small level pads. Invisible walls, 2 m high, surround the loaded floor bounds
-to keep robots inside the arena. The CAD floor remains the driving surface;
-there is no invisible catch plane beneath a loaded field.
-
-Both CAD releases put a hex-marked truncated pyramid on the centre line at
-x ≈ ±6.3..8.5 m: a 1.5 × 1.0 m flat top 0.15 m above the floor with 17°
-ramps on all four sides, which the chassis crosses (the default spawn faces
-the red-side one). The 起伏路段 undulating road, a 2.4 × 2.1 m strip of
-waves about 70 mm high on the 0.2 m deck near each side wall (x ≈ 6.3..8.7,
-y ≈ 5.4..7.5 m and its point mirror), exists only in the V2.0.0 STEP; the
-default package carries the two V2.0.0 solids grafted onto its flat deck in
-V1.2.0's plate colours (listed under `grafted` in the manifest), so both
-maps have it. The covered passages under the base highland decks (around
-x = ±12.5, y = ±5.5 m) have 0.65 m of clearance in both.
+The RMUC 2027 floor is crowned: near height zero along the centre line, falling
+to about 0.21 m below it near the side walls. The RMUL floors are flat at height
+zero. Never assume a floor height; query the loaded terrain. Invisible walls,
+2 m high, surround the loaded floor bounds to keep robots inside the arena. The
+CAD floor remains the driving surface; there is no invisible catch plane beneath
+a loaded field.
 
 ## Placement frames
 
@@ -249,13 +234,8 @@ outpost armor overlays coincide with the imported geometry.
 
 ## Arena colours
 
-The arena's colours are the CAD's. The V1.2.0 STEP styles every arena face
-(white for most surfaces, dark grey slab and plate tops, beige plate sides,
-red and blue 1 mm marking sheets), and the package keeps them as glTF
-materials. The V2.0.0 STEP styles every arena solid in the exporter's
-unpainted cream and its markings are flush cream solids; the simulator
-recolours only that yellow-tinted cream (floor dark, arena light grey), so
-painted materials, white line markings included, are left alone.
+The arena's colours are the CAD's. The packages keep them as glTF materials and
+the simulator shows them unchanged.
 
 The default field sits in a dark indoor hall with neutral lighting. Distant
 seating, walls and roof lights are baked into a cubemap; the nearby fence and

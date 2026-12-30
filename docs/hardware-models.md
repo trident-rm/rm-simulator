@@ -231,17 +231,11 @@ SLDPRT. These were not presented as complete STEP imports.
 
 ## Folding Hero runtime prototype
 
-The Artisans Hero can now run in **2026 practice** with its source arm, separate
-firing pitch and four mecanum wheels bound:
-
-```sh
-just run --play --cad-assets field --robot-assets local-assets/robot-cad-survey/bound-hero --third-person
-```
-
-The package selects Hero and its fitted preset automatically. A headless host
-uses `--folding-hero`; clients supply the same optional assets. The 2027 roster
-uses Heavy rather than Hero, so this prototype does not admit a Hero into a 2027
-match. The existing Omni and the fixed-height Future Infantry do not transform.
+The optional `bound-hero` package binds the Artisans Hero's source arm, separate
+firing pitch and four mecanum wheels. No supported competition admits the Hero
+role, so a live host rejects this robot. The configuration stays available to
+physics callers through `ChassisConfig::folding_hero` and to `--folding-hero`
+hosts. The existing Omni and the fixed-height Future Infantry do not transform.
 
 Press **T** to toggle the transform target. The folding arm moves at an assumed
 90 degrees/s to an assumed 127 degree endpoint. Its upper stage counter-rotates
@@ -411,8 +405,7 @@ still need chassis/motion admission before becoming playable.
 just run --robot-assets local-assets/robot-cad-survey/assembled-armored
 ```
 
-Use `bound-hero` / `bound-hero-armored` in that command for the Hero, then run
-with `--cad-assets field` for 2026 practice. Generated packages remain local;
+Generated packages remain local;
 no new model assets are embedded in the binary or checked into Git.
 
 

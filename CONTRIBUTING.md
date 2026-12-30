@@ -101,7 +101,7 @@ dependencies stay documented.
 ## Documentation and targeted checks
 
 Use the [documentation index](docs/README.md) to distinguish current guides from
-historical plans. Update the README option/control tables and live-rule digest
+historical plans. Update the README option/control tables and rule guides
 when behavior changes. Keep dated measurements tied to their recorded revision
 and package hashes; mark superseded designs instead of presenting them as current.
 Record user-visible changes under `Unreleased` in the changelog.

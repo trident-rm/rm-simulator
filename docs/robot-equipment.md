@@ -318,25 +318,22 @@ identify existing drivable prototypes, so an unsupported system never becomes a
 fake pilot or chassis. Free practice still permits duplicate prototypes; roster
 counts are a reference, not a competition registration enforcement system.
 
-| Number | RMUC 2026 | RMUC 2027 (Table 3-1) | 2027 practice support |
-|---|---|---|---|
-| 1 | Hero | Heavy ×1 | Not implemented |
-| 2 | Engineer | — | — |
-| 3 | Infantry 3 | Infantry 3 ×1 | Omni / assisted balance |
-| 4 | Infantry 4 | Infantry 4 ×1 | Omni / assisted balance |
-| 5 | Infantry 5 | — | — |
-| 6 | Drone | Aerial system: one hangar + four aircraft | Not implemented |
-| 7 | Sentry | Sentry ×1 | Manual omni prototype |
-| 8 | Dart system | One launcher + four darts | Not implemented |
-| 9 | Radar | One compute module + one sensor module | Not implemented |
+| Number | RMUC 2027 (Table 3-1) | Practice support |
+|---|---|---|
+| 1 | Heavy ×1 | Engineer-class prototype |
+| 3 | Infantry 3 ×1 | Omni / assisted balance |
+| 4 | Infantry 4 ×1 | Omni / assisted balance |
+| 6 | Aerial system: one hangar + four aircraft | Not implemented |
+| 7 | Sentry ×1 | Manual omni prototype |
+| 8 | One launcher + four darts | Not implemented |
+| 9 | One compute module + one sensor module | Not implemented |
 
-These are active equipment slots, excluding reserves. The 2026 list includes all
-optional role slots rather than enforcing a legal lineup. The HUD always shows
+These are active equipment slots, excluding reserves. The HUD always shows
 all slots, including empty or unimplemented equipment. Tab lists subordinate
 equipment counts. Connected deployment offers implemented prototypes and lists
-unsupported systems. A 2027 host rejects Hero, Engineer, Infantry 5 and the old
-Drone through both ordinary and staged spawn paths. The old Drone is not a
-2027 aerial system, and Hero is not a Heavy approximation. Infantry and Sentry
+unsupported systems. The host rejects Hero, Infantry 5 and Drone through both
+ordinary and staged spawn paths. The Drone prototype is not the 2027 aerial
+system. Infantry and Sentry
 remain practice prototypes. The bound RMUC 2027 field supports the limited
 live control/base/outpost subset described in [the field guide](rmuc2027-field.md);
 full 2027 equipment and match rules remain incomplete.
@@ -345,11 +342,11 @@ full 2027 equipment and match rules remain incomplete.
 
 The optional `dreamchaser-stair-heavy-v1` package binds DreamChaser's source
 front links, coupler, rear legs, sliding carriage, guide bearings and four wheel
-hubs separately. The profile uses the 2026 Engineer practice slot; it does not
-admit the unfinished RM2027 Heavy gameplay role. Launch with:
+hubs separately. The profile uses the `engineer` prototype, which fills the 2027
+Heavy slot. Launch with:
 
 ```sh
-just run --cad-assets field --robot-assets local-assets/robot-cad-survey/bound-stair-heavy --third-person
+just run --robot-assets local-assets/robot-cad-survey/bound-stair-heavy --third-person
 ```
 
 T alternates raised-front stance and level travel. Raise the front wheels before
@@ -426,9 +423,9 @@ owner anchors (protocol 64); the renderer receives named poses from the app.
 
 | Package | Practice slot | Height on level loaded suspension | Mechanism |
 | --- | --- | --- | --- |
-| `bound-tunnel-heavy` (PIE) | 2026 Engineer | about 302 mm open / 228 mm stowed | T levels the arm, lowers the camera carriage and retracts UWB |
+| `bound-tunnel-heavy` (PIE) | Heavy (`engineer`) | about 302 mm open / 228 mm stowed | T levels the arm, lowers the camera carriage and retracts UWB |
 | `bound-tunnel-infantry` (Future) | Infantry, Omni | about 249 mm at neutral pitch | Fixed-height chassis; source yaw and firing pitch articulate |
-| `bound-hero-armored` (Artisans) | 2026 Hero | Folded profile passes the 250 mm fixture | Existing T folding arm |
+| `bound-hero-armored` (Artisans) | Hero prototype | Folded profile passes the 250 mm fixture | Existing T folding arm |
 
 These measurements include loaded tyre placement. Future's wheel **assembly**
 bounds include suspension/mounting hardware and must not be used as its tyre
@@ -436,8 +433,8 @@ centre/radius. Its small clearance is a level-floor result, not a guarantee over
 bumps or with the gun elevated. No model is scaled to fit the opening.
 
 ```sh
-just run --cad-assets field --robot-assets local-assets/robot-cad-survey/bound-tunnel-heavy --third-person
-just run --cad-assets field --robot-assets local-assets/robot-cad-survey/bound-tunnel-infantry --third-person
+just run --robot-assets local-assets/robot-cad-survey/bound-tunnel-heavy --third-person
+just run --robot-assets local-assets/robot-cad-survey/bound-tunnel-infantry --third-person
 ```
 
 PIE remains an Engineer practice donor, without admitting RM2027 Heavy gameplay

@@ -100,8 +100,7 @@ projectile touched-armor cache; these retain their documented residuals.
 Rebuild when the checkpoint changes, not once per rendered frame.
 
 The extracted types retain the existing world import paths where practical.
-Native match checkpoints carry geometry bindings and rules; shared presentation
-records do not execute historical rules. Raw wire IDs and `ArmorTarget` remain unchanged. See the reuse
+Native match checkpoints carry geometry bindings and rules. Raw wire IDs and `ArmorTarget` remain unchanged. See the reuse
 guide for the replacement of referee-dependent geometry queries with
 `StaticGeometry::at_mechanisms`.
 

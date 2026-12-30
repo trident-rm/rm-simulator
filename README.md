@@ -10,7 +10,6 @@ without a server or renderer; see [simulation embedding](docs/simulation-embeddi
 An [optional ROS 2 adapter](integrations/ros2/README.md) publishes mounted LiDAR
 as Livox Driver 2 messages and simulation time through rclrs, using Pixi/RoboStack.
 Drive a chassis over the terrain with a mouse-aimed gun, or explore with `--fly`.
-The final 2026-capable source is preserved at Git tag `rm2026-final`.
 
 Select `--competition rmuc-2027` (the default), `rmul-2027` (3v3), or
 `rmul-infantry-2027` (Infantry confrontation) in either binary. The title menu
@@ -35,8 +34,7 @@ the CAD scene handling, and the armor artwork masks were reused from the sibling
 
 The [2027 rules reference](docs/rules-2027.md) interprets the supplied manuals;
 [gameplay coverage](docs/rmuc2027-field.md) distinguishes supported mechanics
-from remaining gaps. Builds include RMUC 2027 and RMUL 2027 without season feature switches.
-See [the archived runtime guide](docs/seasons.md) for 2026 and shared internals.
+from remaining gaps. See [supported competitions](docs/seasons.md) for package admission.
 
 Generic crates use `sim-*` package/directory names and `sim_*` Rust imports.
 The generic foundation is `sim-engine`, `sim-physics` and `sim-render`
@@ -117,7 +115,7 @@ Then:
 
 ```sh
 just run
-just run --play --big-rune --outpost-speed-rad-s 3.0
+just run --play --third-person
 ```
 
 ## Controls and options
@@ -321,18 +319,15 @@ git lfs pull --include='field-2027/**'
 
 `--cad-assets` overrides discovery; otherwise the loader checks `field-2027/`
 beside an installed `bin/` directory and then in the checkout. Application
-sessions reject 2026 packages. Live matches require native bindings; unbound
+sessions reject packages that do not declare the 2027 season. Live matches require native bindings; unbound
 2027 geometry can be inspected with `--no-referee`. The loader verifies listed
 assets against their recorded SHA-256 checksums.
-
-Historical 2026 assets are preserved at Git tag `rm2026-final`; they are no
-longer part of the active checkout or release pipeline.
 
 The default field sits in a dark indoor hall. Distant scenery is baked into a
 cubemap; nearby boundaries and floor retain geometry. Source materials remain
 intact, and source-bound equipment lights and motion follow native rules.
 
-Generate the simplified map from your field package with the sibling
+Regenerate the simplified map of `field-2027/` with the sibling
 `rm-map-tools` checkout. This is an offline tool, not a runtime dependency:
 
 ```sh
@@ -353,7 +348,7 @@ labels. Enemy HP/ammunition are shown only when decoded information supplies the
 
 
 Use `--cad-assets PATH` and `--map-tools PATH` for other locations. The generator
-writes `minimap.png` and `minimap.json` beside the external field manifest.
+writes `minimap.png` and `minimap.json` beside the field manifest.
 The app checks the image and package hashes, preserves the map aspect ratio,
 and uses the recorded FLU bounds for marker placement. Regenerate after changing
 the package. Missing or stale artwork falls back to a position-only schematic.
@@ -368,7 +363,7 @@ are in [the field package guide](docs/field-package.md).
 The world can run headless:
 
 ```sh
-just server --big-rune            # UDP on 0.0.0.0:7700, panel on http://127.0.0.1:7780
+just server                       # UDP on 0.0.0.0:7700, panel on http://127.0.0.1:7780
 just run --connect 127.0.0.1:7700 --team blue --name alice
 ```
 
@@ -652,11 +647,7 @@ run on official 2027 CAD fields; see [UL coverage and gaps](docs/rmul-2027.md).
 
 Use `--start-paused`, referee controls and the [automation console](docs/console.md)
 to inspect a scenario. Unbound 2027 CAD exports support rest-pose practice with
-`--no-referee`. They cannot start a match using a legacy referee.
-
-The 2026 runtime and historical rule guide are archived at Git tag
-`rm2026-final`. Main retains shared types, robot models and physics, with no
-2026 engine or season feature switch.
+`--no-referee`. They cannot start a match.
 
 ## Robot equipment
 

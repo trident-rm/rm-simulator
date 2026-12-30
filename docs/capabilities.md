@@ -54,7 +54,7 @@ Detailed guides: [jointed mechanisms](jointed-mechanisms.md),
 [scenario composition](composable-scenarios.md), [controllers](controllers.md),
 [synchronized sensors](synchronized-sensors.md), [ROS](../integrations/ros2/README.md),
 [SolidWorks review](solidworks-importer.md), [gameplay](gameplay.md) and
-[season coverage](seasons.md).
+[supported competitions](seasons.md).
 
 ## Recent mechanical and servo additions
 

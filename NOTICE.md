@@ -90,8 +90,8 @@ The fitted outpost geometry and rune pose helpers now in
 `crates/rm-sim-physics/src/motion.rs` were moved from the world crate.
 They carry the same `rm-vision-sim` provenance described above.
 
-The historical RMUC 2026 field geometry and `field/` LFS package are preserved
-at Git tag `rm2026-final`; they are no longer shipped on main. Its geometry,
+The RMUC 2026 field geometry and `field/` LFS package are preserved at Git tag
+`rm2026-final`; they are not shipped on main. Its geometry,
 textures and source data remain the property of DJI / RoboMaster under their
 original terms, not this workspace's software license. The archived
 `field/CAD-NOTICE.md` retains the rm-map-tools upstream notice verbatim; the repository it names there

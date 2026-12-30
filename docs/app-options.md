@@ -35,8 +35,6 @@ joined with `--connect` takes those from the server.
 | `--team-cad` | Host option selecting the fitted team Omni dimensions without requiring visual assets |
 | `--competition MODE` | `rmuc-2027` (default), `rmul-2027` (3v3), or `rmul-infantry-2027`; UL uses approximate flat practice floors without UC CAD |
 | `--cad-assets DIR` | Extracted RMUC CAD directory; relative paths start at the working directory for both manifests and meshes |
-| `--big-rune` / `--no-rune` | Big Rune motion and two-target groups for training (a match always starts with the Small Rune and converts at 3:00), or no rune rules |
-| `--outpost-speed-rad-s R` | Armor ring rotation rate |
 | `--spawn X,Y,Z` | Start position in FLU metres; driving, the chassis is set down on the highest ground below Z (default: your team's half, before the centre-line plateau: red at x = +9, blue at x = −9) |
 | `--spawn-yaw-deg D` / `--spawn-pitch-deg D` | Start heading and pitch (default heading: facing the opponent's half) |
 | `--fly` | Free-flying camera without a chassis; on a remote host, join as a spectator (no chassis, no firing) |
@@ -59,10 +57,10 @@ joined with `--connect` takes those from the server.
 | `--debug-panel` | Open the F3 debug panel at startup |
 | `--network-stats MODE` | Show local network diagnostics; also selectable in P/F3 |
 | `--render-stats` | Show frame and renderer CPU statistics at startup |
-| `--zones` / `--rfid-zones` / `--zone-labels` | Show seasonal buff volumes, functional RFID footprints and names/traversal order; also selectable in F3. 2027 estimates are debug-only. |
+| `--zones` / `--rfid-zones` / `--zone-labels` | Show buff volumes, functional RFID footprints and names/traversal order; also selectable in F3. 2027 estimates are debug-only. |
 | `--wireframe` | Draw visual mesh wireframe lines if supported by the GPU |
 | `--no-field-collision` | Skip the CAD collision meshes; only a flat floor at height zero and armor collide |
-| `--no-referee` | Run the field without a referee: the rune is active from the start and there is no match |
+| `--no-referee` | Run the field without a referee, native rules or a match |
 | `--no-projectile-retirement` | Keep spent projectiles until the four-second flight limit; by default a ball resting on scenery at or below 2 m/s for 50 ms is removed |
 | `--no-prediction` | Use host-driven movement, aim and firing for comparison |
 | `--connect HOST:PORT` | Join a running server instead of simulating locally (field options come from the server) |
@@ -74,7 +72,6 @@ joined with `--connect` takes those from the server.
 | `--listen [ADDR]` | Host the local world for other clients (default `0.0.0.0:7700`) |
 | `--http [ADDR]` | Serve the HTTP referee panel (default `127.0.0.1:7780`), including native 2027 assembly and adaptive-armor selection controls; at most 32 concurrent requests, each with a 10-second total deadline |
 | `--team red\|blue` / `--name NAME` | Team and name announced to the server (default red, `pilot`); a client that names no team is put on the team with fewer pilots. The referee joins on neither team but `F` still spends this team's opportunity |
-| `--rune-flash-hz F` / `--rune-flashes N` | Blink rate and count of an activated rune's arms (default 2 Hz, 3 blinks, then lit; rate 0 never blinks, count 0 blinks until the state changes) |
 | `--hit-flash-ms T` | How long a struck armor module shows grey (default 50) |
 
 `--play`, `--connect`, `--listen`, `--screenshot` and `--console` skip the title

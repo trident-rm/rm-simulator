@@ -4,9 +4,15 @@
 
 ## Unreleased
 
+- Remove the remaining RMUC 2026 support. Field manifests must declare season
+  `2027` and `floor_top_source_z_m`. Drop `--big-rune`, `--no-rune`,
+  `--outpost-speed-rad-s`, `--rune-flash-hz` and `--rune-flashes`, which had no
+  effect on 2027 matches, and the 2026-only snapshot fields, commands and
+  scripts. The render benchmark no longer recolours beige source materials.
+  Git tag `rm2026-final` keeps the old source.
+
 - Align RMUC 2027 Outpost visuals and collisions with each tower's rotor and
-  scoring faces. Restore the red armor bars in offline 2026 field copies
-  with `scripts/update-outposts.py`.
+  scoring faces with `scripts/update-outposts.py`.
 
 - Cache cooked payload shapes across restores and move browser chassis/projectile
   prediction into persistent workers, with bounded queues and failure recovery.

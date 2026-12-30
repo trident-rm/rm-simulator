@@ -3,11 +3,10 @@
 # Field detail
 
 `scripts/optimize-field.py` creates a simplified package from an immutable,
-checksummed field package. It calls rm-map-tools' simplifier with the settings in
-`scripts/field-detail-standard.json` by default; pass
-`scripts/field-detail-coarse.json` for the coarser visual candidate. See
-[field package](field-package.md) for the collision contract and
-[semantic assets](semantic-assets.md) for the sidecar bindings.
+checksummed and bound RMUC 2027 field package. It calls rm-map-tools' simplifier
+with the settings in `scripts/field-detail-rmuc2027.json`; `--settings` selects
+another file. Moving and detector bodies are retained exactly. See
+[field package](field-package.md) for the collision contract.
 
 Run it with the rm-map-tools Python environment, which must provide
 `meshoptimizer==0.2.30a0`. The output path must be new and outside the input:
@@ -19,7 +18,6 @@ Run it with the rm-map-tools Python environment, which must provide
   --output local-assets/field-candidate
 ```
 
-For a coarse candidate, add `--settings scripts/field-detail-coarse.json`.
 The command regenerates the minimap, checks the configured visual and collision
 triangle budgets, and writes `field-detail-build.json` with input hashes,
 settings, dependency versions and per-asset results. A budget failure retains
