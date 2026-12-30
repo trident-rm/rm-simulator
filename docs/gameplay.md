@@ -141,7 +141,7 @@ permanent rotor stops, attack totals and single-round results. Native combat
 adds 10 Hz heat/cooling, launch locks and allowance, delayed logistics, healing,
 respawn/weakness/invincibility, combat XP and Infantry performance. The initial
 level cap starts at five and virtual assembly raises it to seven/ten. Adaptive
-reinforcement uses frozen selection-time areas and native observations/statistics.
+reinforcement resizes its area in real time from native observations/statistics.
 Only heat above the permanent threshold locks a launcher for the round (Figure 5-1).
 42 mm damage follows the Table 5-8 suppression causes at the moment of the hit.
 It receives
@@ -213,19 +213,20 @@ respawn and Outpost transfers, with ownership selecting the applicable team's
 region. `RestoreDefaultArmor` spends one opportunity to return the team to
 default armor, without the launch and hit condition. Reset clears the selection.
 
-**Area is frozen at selection time**, not recomputed on hits or launches.
-Reselecting spends another opportunity and snapshots new accuracy. The area
-fraction is rounded once to parts per billion; positions use integer micrometres.
-Undefined accuracy freezes default armor until another selection, consuming the
-opportunity. Circle boundaries are reinforced and circles crossing plate edges
-are clipped without resizing. These are adopted user policies. The frozen area
-differs from official Q&A #50, which answers that the area updates in real time. See [the rules reference](rules-2027.md#uc-adaptive-armor).
+**The area updates in real time** after every counted launch and armor hit
+(official Q&A #50); only the center waits for another opportunity. A hit uses the
+area in force before it. The area fraction is rounded to parts per billion;
+positions use integer micrometres. Selecting restarts the opponent's spread
+window, so the formula is undefined until new hits land. The last defined area
+stays in force meanwhile, or default armor if there was none; that is a simulator
+policy. Circle boundaries are reinforced and circles crossing plate edges are
+clipped without resizing. See [the rules reference](rules-2027.md#uc-adaptive-armor).
 
-The `adaptive_2027` suite covers timing/prerequisites, frozen/undefined areas,
+The `adaptive_2027` suite covers timing/prerequisites, live/undefined areas,
 reselection, clipping/boundaries, damage/defense, respawn, Outpost transfer and
 malformed restore. A physical world test shoots through native source detectors
 inside/outside the selected region, then repeats after restore; the wire codec
-checks frozen authority without floating-point checkpoint fields.
+checks the authority without floating-point checkpoint fields.
 
 ## Temporary Hero conversion for Heavy
 

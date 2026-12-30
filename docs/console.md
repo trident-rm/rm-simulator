@@ -387,13 +387,13 @@ Console equivalent, with integer micrometres:
 {"type":"world","command":{"Referee":{"SelectReinforcement":{"team":"Red","center_um":[45000,44000]}}}}
 ```
 
-`/rmuc_2027/adaptive/selected/0` stores Red's frozen `center_um`,
+`/rmuc_2027/adaptive/selected/0` stores Red's `center_um`, current
 `area_share_ppb` and `selected_ns`; index 1 is Blue. A null selection means none
-chosen. A selected null area means undefined statistics froze default armor.
+chosen. A selected null area means none has been defined yet: default armor.
 `opportunities` reports the remaining allowance; `selections` counts spending.
 Each `impacts` entry includes historical `region`: `Default`, `Reinforced` or
-`Unreinforced`. Selection never changes when subsequent statistics change;
-spend another opportunity to update it. See [adaptive armor](gameplay.md#rmuc-2027-adaptive-armor).
+`Unreinforced`. The area follows later launches and hits;
+spend another opportunity to move the center. See [adaptive armor](gameplay.md#rmuc-2027-adaptive-armor).
 
 ## Responsive UI review
 

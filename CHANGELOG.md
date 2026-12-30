@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Resize the adaptive armor area in real time from both teams' launches and
+  hits, as official Q&A #50 answers. Only the center stays fixed after a choice.
+
 - Remove the remaining RMUC 2026 support. Field manifests must declare season
   `2027` and `floor_top_source_z_m`. Drop `--big-rune`, `--no-rune`,
   `--outpost-speed-rad-s`, `--rune-flash-hz` and `--rune-flashes`, which had no

@@ -115,6 +115,7 @@ impl Match {
         }
         self.adaptive.launches[r.team.index()] =
             self.adaptive.launches[r.team.index()].saturating_add(1);
+        self.adaptive.refresh_areas();
         self.grant_experience(id, 10);
     }
     /// Latch or release Table 5-8 suppression from current HP, link and allowance.

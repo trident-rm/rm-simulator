@@ -123,8 +123,8 @@ the Heavy empty-handed. Axial retrieval has finite arm/grip forces, magnetic
 resistance and gravity; see `docs/supply-retrieval.md`. Held/socket-coupled Units remain prescribed; loose Units use source convex proxies
 in the shared Rapier scene. See
 `docs/assembly-workbench.md`. Adaptive reinforcement
-uses frozen selection-time areas, inclusive circle boundaries and clipping without
-resizing; undefined selection-time statistics freeze default armor until reselection.
+recomputes its area after every counted launch and hit (Q&A #50), with inclusive circle
+boundaries and clipping without resizing; undefined statistics keep the last defined area.
 Referee commands stand in for Radar adaptive selection and radio decoding; native Radar marks, localization-module faults and independently sourced enemy contacts are supported. Native Road/Highland/
 Tunnel traversal and Small/Big Rune effects are supported. Sentry mode/posture
 budgets and paid commander operations are native; referee power uses measured

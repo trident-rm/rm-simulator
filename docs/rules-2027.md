@@ -130,8 +130,8 @@ answers unless a number is cited.
   armor change. The simulator refuses it while armor is already default.
 - “命中率” has no stated window, so η still covers the whole round.
 - The manual does not state when the area is recomputed. Q&A #50 answers that it
-  updates in real time. The simulator still freezes it at selection, which is an
-  earlier user decision and now **differs from an official answer**.
+  updates in real time. The simulator recomputes it after every counted launch
+  and armor hit.
 - Any ground robot can activate an Outpost zone to change control, whoever holds
   the territory (Table 5-22, Q&A #121). Exchange, healing and weakness removal
   still need full control (§5.6.4.6).
@@ -187,9 +187,6 @@ incorrect interpretations.
 
 Keep the existing explicitly user-selected policies until a source resolves them:
 
-- Adaptive area frozen at selection versus continuous resizing. The slides say
-  performance determines area and the team chooses its center; they do not state
-  the update cadence. They neither confirm nor revoke our frozen-area policy.
 - Adaptive circle clipping, the exact circle boundary and undefined-accuracy
   behavior. Schematic circles are not a specification for edge cases.
 - Resolved by V1.1.0: the permanent heat-lock threshold is exclusive in both
@@ -403,16 +400,20 @@ ordinary referee link and to the attacker over the Radar wireless link.
 
 The native simulator now supports selection and damage classification. Adopted
 user policies (not official clarifications): the circle boundary is reinforced;
-the circle may extend beyond a plate without resizing; **area freezes when the
-center is selected**, until another opportunity is spent. Both the center and
-area fraction persist through death, ownership transfers and checkpoints. Each
-plate's own detection area determines the circle's radius from that fixed share.
+the circle may extend beyond a plate without resizing. The center holds until
+another opportunity is spent. **The area updates in real time** (Q&A #50): it is
+recomputed after every counted launch and armor hit, and a hit is classified with
+the area in force before it. Both persist through death, ownership transfers and
+checkpoints. Each plate's own detection area determines the circle's radius from
+the current share.
 
-If either team's selection-time accuracy is undefined (no launches, no hits or
-zero spread), selection consumes its opportunity and freezes default 1× armor
-until reselection. Later statistics neither resize the circle nor turn an
-undefined selection into a finite one. Area fraction is rounded once to parts
-per billion for exact checkpoint equality; hit positions/centers use micrometres.
+The formula is undefined while either team has no launches, no hits in its spread
+window or zero spread. This always happens right after a selection, because
+selecting restarts the opponent's window. The manual does not say what applies
+then. Simulator policy: **the last defined area stays in force**. A team whose
+area has never been defined has default 1× armor until it is; the opportunity is
+still consumed. Area fraction is rounded to parts per billion for exact
+checkpoint equality; hit positions/centers use micrometres.
 Centers use nonnegative bottom-left coordinates; a center may lie outside a
 smaller plate. No circle renormalization is performed at the edge.
 
@@ -1061,8 +1062,8 @@ not interchangeable with the drivetrain's assumed shared power budget.
 | 2027 field/collision geometry | UC chapter 4; checksum-pinned RMUC source package now adapted by [the runtime builder](rmuc2027-field.md) | Rest-pose composition reviewed; live source-bound outpost rotation, base motion and fitted detector envelopes available. Final masks and base travel remain approximate; see runtime guide. UL remains separate |
 | Armor detection geometry/artwork | ROB §2.1.4 promises pattern details later | Obtain module/drawing assets; do not carry old 101 × 94 mm detection area forward without validation |
 | Aerial-impact detection | UC Table 5-1 thresholds published | Needs a contact force/area model; do not approximate as a projectile rule |
-| Armor statistics singularities | UC §5.2 divides by σ and opposing accuracy | Adopted user policy: undefined selection-time accuracy freezes default 1× armor until reselection; opportunity is consumed |
-| Reinforcement clipping and updates | UC §5.2 specifies circle and area but not edge treatment, exact boundary or update cadence; Q&A #50 answers that the area updates in real time | Adopted user policy, which differs from Q&A #50: freeze area at selection, boundary inside, clip without resizing; common nonnegative coordinates may lie outside smaller plates |
+| Armor statistics singularities | UC §5.2 divides by σ and opposing accuracy | Simulator policy: the last defined area stays in force, or default 1× armor if none was ever defined; opportunity is consumed |
+| Reinforcement clipping and updates | UC §5.2 specifies circle and area but not edge treatment, exact boundary or update cadence; Q&A #50 answers that the area updates in real time | Area recomputed after every counted launch and armor hit, per Q&A #50. Adopted user policy: boundary inside, clip without resizing; common nonnegative coordinates may lie outside smaller plates |
 | Permanent heat-lock equality | UC Figure 5-1 and UL Figure 3-11 now match the text's `>` | Resolved: exclusive `>` |
 | Control scoring and contested timing | UC Table 5-22 and p.96 | Adopted: temporary control scores; capture before coincident whole-second scoring; fresh progress after transitions. The native adapter resolves per-robot 2 s expiry. Physical destruction follows stable contact order |
 | Heavy unlock and upgrades | UC §5.7.1, Table 5-17 | Resolve HP adjustment on Heavy upgrades and removal/reinstallation |

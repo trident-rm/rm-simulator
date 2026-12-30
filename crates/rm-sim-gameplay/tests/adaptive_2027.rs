@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Frozen selection-time areas and Table 5-5 damage integration.
+//! Real-time reinforced areas and Table 5-5 damage integration.
 use rm_sim_gameplay::{
     Caliber, Target, Team,
     rmuc_2027::{
@@ -75,30 +75,39 @@ fn prerequisites_spending_and_rejection_preserve_state() {
     assert!(g.select_reinforcement(Team::Blue, [0, 0]).is_err());
 }
 #[test]
-fn area_is_frozen_until_another_selection_and_history_is_immutable() {
+fn area_follows_launches_and_hits_while_history_is_immutable() {
     let mut g = ready();
     g.select_reinforcement(Team::Red, [45_000, 44_000]).unwrap();
-    let selection = g.adaptive.selected[0].clone().unwrap();
-    assert_eq!(selection.area_share_ppb, Some(333_333_333));
-    let hit = impact(Target::Outpost(Team::Red), [45_000, 44_000]);
-    assert_eq!(g.armor_hit(hit.clone(), Some(2), Caliber::Mm17), 10);
+    let share = |g: &Match| g.adaptive.selected[0].as_ref().unwrap().area_share_ppb;
+    assert_eq!(share(&g), Some(333_333_333));
+    // Selecting restarted Blue's spread window, so the formula is undefined and
+    // the last area holds through Blue's launches and first new hit.
+    assert!(g.adaptive.area_share(Team::Red).is_err());
+    let hit = |x| impact(Target::Outpost(Team::Red), [x, 44_000]);
+    assert_eq!(g.armor_hit(hit(45_000), Some(2), Caliber::Mm17), 10);
+    assert_eq!(share(&g), Some(333_333_333));
     let past = g.adaptive.impacts.last().unwrap().clone();
-    g.adaptive.launches[0] *= 10;
-    g.advance_ns(60 * S);
-    populate(&mut g, Team::Red);
-    populate(&mut g, Team::Blue);
-    g.adaptive.launches[1] += 10;
-    assert!(g.adaptive.area_share(Team::Red).unwrap() < 0.1);
-    assert_eq!(g.adaptive.selected[0].as_ref(), Some(&selection));
-    assert_eq!(g.armor_hit(hit, Some(2), Caliber::Mm17), 10);
-    let new_share = (g.adaptive.area_share(Team::Red).unwrap() * 1e9).round() as u32;
-    g.select_reinforcement(Team::Red, [0, 0]).unwrap();
+    // The second hit defines the spread: Λ is 0.5/10 mm against 0.6/20 mm. It is
+    // classified with the old 29 mm radius, before the region grows.
+    assert_eq!(g.armor_hit(hit(85_000), Some(2), Caliber::Mm17), 30);
+    let rho = (0.5_f64 / 0.01) / (0.6 / 0.02);
+    let expected = |rho: f64| Some((rho * rho / (2. + rho * rho) * 1e9).round() as u32);
+    assert_eq!(share(&g), expected(rho));
+    // The same distance as before, 35 mm, is now reinforced.
+    assert_eq!(g.armor_hit(hit(80_000), None, Caliber::Mm17), 10);
+    // Red's launches alone lower its hit rate and shrink the region at once.
+    for _ in 0..20 {
+        g.record_launch(1, 20.);
+    }
+    assert_eq!(g.adaptive.launches, [40, 20]);
+    assert_eq!(share(&g), expected(rho / 2.));
     assert_eq!(
-        g.adaptive.selected[0].as_ref().unwrap().area_share_ppb,
-        Some(new_share)
+        g.adaptive.selected[0].as_ref().unwrap().center_um,
+        [45_000, 44_000]
     );
-    assert_eq!(&g.adaptive.impacts[20], &past);
-    assert_eq!(g.adaptive.opportunities[0], 0);
+    assert_eq!(g.adaptive.impacts[20], past);
+    let restored: Match = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+    assert_eq!(restored, g);
     g.validate().unwrap();
 }
 #[test]
@@ -312,7 +321,7 @@ fn transferred_outpost_uses_new_owners_region_and_base_uses_its_own() {
 }
 
 #[test]
-fn zero_spread_freezes_default_and_missing_coordinates_do_not_invent_regions() {
+fn zero_spread_keeps_default_until_defined_and_missing_coordinates_do_not_invent_regions() {
     {
         let mut g = ready();
         for h in &mut g.adaptive.impacts {

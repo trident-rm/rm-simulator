@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! UC 2027 V1.1.0 §5.2 adaptive armor with frozen selection-time area.
+//! UC 2027 V1.1.0 §5.2 adaptive armor. The center is fixed at selection; the
+//! area follows both teams' accuracy in real time (Q&A #50).
 //! Coordinates are quantized to micrometres for exact checkpoint equality.
 use crate::{Target, Team};
 use serde::{Deserialize, Serialize};
@@ -52,14 +53,17 @@ impl Region {
         }
     }
 }
-/// Selection-time authority, fixed until another opportunity is spent.
+/// One team's reinforced region. The center holds until another opportunity is
+/// spent; the area follows [`Adaptive::area_share`] after every launch and hit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     /// Shared bottom-left detector coordinates in micrometres, never normalized.
     /// Nonnegative centers may lie outside an individual smaller plate.
     pub center_um: [u32; 2],
-    /// Selected plate-area fraction in parts per billion, rounded once.
-    /// None freezes default armor because selection-time accuracy was undefined.
+    /// Latest defined plate-area fraction in parts per billion. It keeps its
+    /// value while the formula is undefined, which always happens right after a
+    /// selection because that restarts the opponent's spread window.
+    /// None means no area has been defined yet, so the armor acts as default.
     pub area_share_ppb: Option<u32>,
     /// Running-round selection time in nanoseconds.
     pub selected_ns: u64,
@@ -74,7 +78,7 @@ impl Selection {
                 / std::f64::consts::PI
         })
     }
-    /// Classify a point using the frozen area; the circle boundary is reinforced.
+    /// Classify a point using the current area; the circle boundary is reinforced.
     ///
     /// ```
     /// use rm_sim_gameplay::rmuc_2027::adaptive::{Selection, Region};
@@ -107,7 +111,7 @@ pub struct Adaptive {
     /// Opportunities spent by team on selecting or restoring default armor; they
     /// never return on death or transfer.
     pub selections: [u32; 2],
-    /// Frozen selected centers and area fractions, Red then Blue.
+    /// Selected centers and current area fractions, Red then Blue.
     pub selected: [Option<Selection>; 2],
     /// Contacts retained for exact coordinate medians and future victim/Radar views.
     pub impacts: Vec<Impact>,
@@ -133,7 +137,7 @@ pub struct Accuracy {
     /// Hit rate divided by spread, in inverse metres.
     pub accuracy_per_m: f64,
 }
-/// An undefined accuracy formula; selection applies the documented default-armor policy.
+/// An undefined accuracy formula; the last defined area stays in force.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Undefined {
     /// No launches establish an accuracy denominator.
@@ -144,12 +148,13 @@ pub enum Undefined {
     ZeroSpread,
 }
 fn median(mut values: Vec<f64>) -> f64 {
-    values.sort_by(f64::total_cmp);
     let n = values.len();
+    let (below, &mut upper, _) = values.select_nth_unstable_by(n / 2, f64::total_cmp);
     if n.is_multiple_of(2) {
-        (values[n / 2 - 1] + values[n / 2]) / 2.
+        let lower = below.iter().copied().max_by(f64::total_cmp);
+        (lower.unwrap_or(upper) + upper) / 2.
     } else {
-        values[n / 2]
+        upper
     }
 }
 impl Adaptive {
@@ -176,7 +181,7 @@ impl Adaptive {
     }
     /// Whether the team has an opportunity and **both** teams have reached
     /// [`TRIGGER_COUNT`] launches and hits. This does not require finite
-    /// accuracy: undefined selection freezes default armor.
+    /// accuracy: an undefined first selection acts as default armor until defined.
     pub fn selection_ready(&self, team: Team) -> bool {
         self.opportunities[team.index()] > 0
             && Team::BOTH
@@ -229,13 +234,30 @@ impl Adaptive {
         })
     }
     /// Current formula-defined area fraction for non-singular teams (§5.2).
-    /// Selection snapshots this value; subsequent launches/hits do not resize it.
     pub fn area_share(&self, team: Team) -> Result<f64, Undefined> {
         let rho = self.accuracy(team)?.accuracy_per_m / self.accuracy(team.other())?.accuracy_per_m;
         Ok(rho * rho / (2. + rho * rho))
     }
+    fn area_share_ppb(&self, team: Team) -> Option<u32> {
+        self.area_share(team).ok().map(|v| (v * 1e9).round() as u32)
+    }
+    /// Resize both selected regions from the current statistics (§5.2, Q&A #50).
+    /// The match calls this after each counted launch and armor hit. An
+    /// undefined formula leaves the last defined area in force.
+    pub fn refresh_areas(&mut self) {
+        for team in Team::BOTH {
+            if self.selected[team.index()].is_none() {
+                continue;
+            }
+            let share = self.area_share_ppb(team);
+            if let (Some(selection), Some(_)) = (&mut self.selected[team.index()], share) {
+                selection.area_share_ppb = share;
+            }
+        }
+    }
     /// Spend one opportunity to select/change the common center (§5.2).
-    /// The caller supplies running time; undefined accuracy freezes default armor.
+    /// The caller supplies running time. Undefined accuracy keeps the team's
+    /// previous area, or default armor when it has none.
     /// No opportunity is spent when either team's trigger counts are short.
     pub fn select(
         &mut self,
@@ -248,7 +270,11 @@ impl Adaptive {
                 "adaptive armor needs an opportunity and ten launches and hits by both teams",
             );
         }
-        let area_share_ppb = self.area_share(team).ok().map(|v| (v * 1e9).round() as u32);
+        // Read before `change` restarts the opponent's spread window.
+        let previous = self.selected[team.index()].as_ref();
+        let area_share_ppb = self
+            .area_share_ppb(team)
+            .or_else(|| previous.and_then(|s| s.area_share_ppb));
         self.change(
             team,
             Some(Selection {
@@ -353,7 +379,8 @@ impl super::match_rules::Match {
     /// Record one calibrated physical armor hit and apply its selected region.
     /// Target ownership, attacker, timestamp and classification are resolved here;
     /// caller-supplied observation values for those fields are overwritten.
-    /// Zero-damage accepted contacts still enter the statistics (§5.2).
+    /// Zero-damage accepted contacts still enter the statistics (§5.2). The hit is
+    /// classified with the area in force before it, then resizes the regions.
     pub fn armor_hit(
         &mut self,
         mut impact: Impact,
@@ -387,6 +414,7 @@ impl super::match_rules::Match {
         let target = impact.target;
         let region = impact.region;
         self.adaptive.impacts.push(impact);
+        self.adaptive.refresh_areas();
         self.hit_with_region(target, shooter, caliber, region)
     }
 }

@@ -943,7 +943,7 @@ mod tests {
         assert!(Field::restore(&snapshot, &StaticGeometry::default(), 0.).is_err());
     }
     #[test]
-    fn physical_adaptive_hits_use_frozen_area_and_restore_regions() {
+    fn physical_adaptive_hits_use_selected_area_and_restore_regions() {
         use crate::gameplay::rmuc_2027::{
             adaptive::{Impact, Region},
             match_rules::GroundRole,
