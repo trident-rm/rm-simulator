@@ -2,7 +2,7 @@
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Verified CAD manifests, collision meshes, articulation semantics and source bindings.
 //! No networking, rendering, match runtime or host-clock dependency is required.
-//! Physics supplies FLU poses; gameplay supplies serialized season and rule identities.
+//! Physics supplies FLU poses; gameplay supplies serialized rule identities.
 #![deny(missing_docs)]
 pub mod arena;
 pub mod cad_assets;

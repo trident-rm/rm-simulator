@@ -35,8 +35,6 @@ fn main() -> anyhow::Result<()> {
     let config = layout::field_config(
         &cad,
         &layout::LayoutOptions {
-            rune: Some(rm_sim_world::RuneKind::Small),
-            outpost_speed_rad_s: 0.4,
             terrain: true,
             referee: true,
             projectile_policy: Default::default(),

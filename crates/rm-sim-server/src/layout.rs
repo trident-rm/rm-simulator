@@ -1,25 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! From a verified CAD package to a `FieldConfig`: rune hubs and outpost
-//! origins from the placements, the visual meshes as static trimeshes
+//! From a verified CAD package to a `FieldConfig`: the native
+//! match bindings, the visual meshes as static trimeshes
 //! (ground, rune frame and outpost towers, base and tech core), and the
 //! chassis set down on the terrain.
 use crate::cad_assets::CadAssets;
 #[cfg(test)]
 use crate::collision_mesh::CollisionMesh;
-use crate::math::{gltf_child, quat_axis_angle, rotate};
 use rm_sim_world::{
-    ChassisConfig, ChassisPlacement, Field, FieldConfig, Pose, RobotKind, RuneKind, Team,
-    chassis::Tether,
+    ChassisConfig, ChassisPlacement, Field, FieldConfig, Pose, RobotKind, Team, chassis::Tether,
 };
 
-/// Rune face pivots inside the extracted rune asset (glTF axes, metres).
-pub const RUNE_FACE_PIVOTS_M: [[f64; 3]; 2] = [
-    [-0.035_830_23, 0.093, -0.270_318_74],
-    [-0.035_832_06, 0.093, 0.367_281_26],
-];
-/// Blade fronts sit 12.2 mm ahead of the face pivot; targets live on that plane.
-pub const RUNE_FACE_FRONT_M: f64 = 0.0122;
 /// Start position and heading (degrees, counter-clockwise from +x) for a
 /// team's pilot: on its own half just before the centre-line plateau,
 /// looking down the field towards the opponent.
@@ -30,19 +21,12 @@ pub fn default_spawn(team: Team) -> ([f64; 3], f64) {
     }
 }
 
-/// Team whose half of the field a point lies in. The V1.2.0 CAD paints its
+/// Team whose half of the field a point lies in. The arena CAD paints its
 /// red marking sheets on the +x half and the blue ones on the -x half
 /// (the rulebook's field figures place one team per end and name no
 /// axis); the centre line goes to red.
 pub fn side_team(x_m: f64) -> Team {
     if x_m >= 0.0 { Team::Red } else { Team::Blue }
-}
-
-/// Owner of a rune face: the team whose half its front normal faces
-/// (section 4.3.2.2: one side of the rune is red's, the other blue's). The
-/// hub pose's forward points into the wheel, away from that team.
-pub fn rune_team(hub_pose: &Pose) -> Team {
-    side_team(-rotate(hub_pose.rotation_wxyz, [1.0, 0.0, 0.0])[0])
 }
 
 /// Owner of an outpost: the team on whose half it stands (section 5.5.1).
@@ -51,38 +35,6 @@ pub fn outpost_team(origin: &Pose) -> Team {
 }
 /// Compatibility alias for the physical arena catch-floor setting.
 pub use rm_sim_assets::arena::CATCH_FLOOR_M;
-
-/// Rune hub pose for one face of the placed CAD rune. The rear face (index 0)
-/// is turned about the asset's up axis so its front normal faces its own
-/// viewer.
-///
-/// Panics if `face` is neither 0 nor 1.
-pub fn cad_rune_hub(rune_root: &Pose, face: usize) -> Pose {
-    rune_hub_at(rune_root, face, RUNE_FACE_PIVOTS_M[face])
-}
-
-/// Rune hub pose at an explicit face pivot in the placed rune's glTF frame.
-/// Face 0 is turned a half turn about the asset's up axis; both hubs then sit
-/// `RUNE_FACE_FRONT_M` forward of their pivot.
-fn rune_hub_at(rune_root: &Pose, face: usize, origin_m: [f64; 3]) -> Pose {
-    let flip = if face == 0 {
-        quat_axis_angle([0.0, 1.0, 0.0], std::f64::consts::PI)
-    } else {
-        [1.0, 0.0, 0.0, 0.0]
-    };
-    let pivot = gltf_child(rune_root, origin_m, flip);
-    gltf_child(&pivot, [0.0, 0.0, RUNE_FACE_FRONT_M], [1.0, 0.0, 0.0, 0.0])
-}
-
-/// Tower base pose of a placed CAD outpost: the asset's +x forward and +y up
-/// become the tower's FLU forward and up.
-pub fn cad_outpost_origin(outpost_root: &Pose) -> Pose {
-    gltf_child(
-        outpost_root,
-        [0.0; 3],
-        quat_axis_angle([0.0, 1.0, 0.0], -std::f64::consts::FRAC_PI_2),
-    )
-}
 
 #[cfg(test)]
 use rm_sim_assets::arena::arena_boundary;
@@ -295,26 +247,18 @@ impl ChassisSpawner {
 /// What to put on the CAD field besides its fixed geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutOptions {
-    /// Rune rules on both CAD faces, or none (the CAD rune stays static).
-    pub rune: Option<RuneKind>,
-    /// Outpost tower spin rate in radians per second.
-    pub outpost_speed_rad_s: f64,
     /// The CAD visual triangles are in the world (lowers the catch floor).
     pub terrain: bool,
-    /// A referee owning the runes and outposts by field side (`rune_team`,
-    /// `outpost_team`).
+    /// Run the native match authority bound to the package.
     pub referee: bool,
     /// Ball restitution, hard flight limit and low-speed retirement rule the
     /// hosted field runs. Defaults to the simulator's control behaviour.
     pub projectile_policy: rm_sim_world::projectile::ProjectilePolicy,
 }
 impl Default for LayoutOptions {
-    /// The shipped configuration: no rune, a still outpost, CAD terrain, a
-    /// referee and spent-ball retirement.
+    /// The shipped configuration: CAD terrain, a referee and spent-ball retirement.
     fn default() -> Self {
         Self {
-            rune: None,
-            outpost_speed_rad_s: 0.0,
             terrain: true,
             referee: true,
             projectile_policy: Default::default(),
@@ -326,8 +270,6 @@ impl Default for LayoutOptions {
 ///
 /// The simulation always runs on the fixed 128 Hz tick from
 /// [`rm_sim_world::tick_ns`], so there is no rate to freeze here.
-///
-/// Panics if the rune asset has no placement.
 pub fn field_config(cad: &CadAssets, options: &LayoutOptions) -> FieldConfig {
     FieldConfig {
         rmuc_2027: if options.referee {
@@ -368,7 +310,7 @@ mod tests {
             field.static_geometry_snapshot().into_triangles(),
             arena
                 .geometry()
-                .at_mechanisms(&rm_sim_world::referee::mechanism_view(None, 0))
+                .at_mechanisms(&rm_sim_world::referee::rest_mechanisms())
                 .into_triangles()
         );
         let recipe = arena
@@ -456,8 +398,6 @@ mod tests {
             ),
         ] {
             let mut field = Field::new(&FieldConfig {
-                runes: vec![],
-                outposts: vec![],
                 ..Default::default()
             })
             .unwrap();
@@ -492,72 +432,10 @@ mod tests {
     }
 
     use crate::cad_assets::CadAsset;
-    use crate::math::{RENDER_BASIS_WXYZ, gltf_root_pose, quat_conjugate, quat_multiply};
+    use crate::math::{gltf_root_pose, rotate};
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4)
-    }
-    #[test]
-    fn cad_rune_faces_get_opposing_front_normals_ahead_of_their_pivots() {
-        // Rune asset placed with its front (+z) toward FLU forward: under
-        // the renderer's basis glTF +z is FLU backward, so the placement is
-        // a half turn about the renderer's up axis, read back through that
-        // basis.
-        let root = gltf_root_pose(
-            [5.0, 0.0, 2.0],
-            quat_multiply(
-                quat_conjugate(RENDER_BASIS_WXYZ),
-                quat_axis_angle([0.0, 1.0, 0.0], std::f64::consts::PI),
-            ),
-        );
-        let front = cad_rune_hub(&root, 1);
-        let rear = cad_rune_hub(&root, 0);
-        // The hub pose's FLU forward is the direction into the wheel (opposite the front normal).
-        assert!(close(
-            rotate(front.rotation_wxyz, [1.0, 0.0, 0.0]),
-            [-1.0, 0.0, 0.0]
-        ));
-        assert!(close(
-            rotate(rear.rotation_wxyz, [1.0, 0.0, 0.0]),
-            [1.0, 0.0, 0.0]
-        ));
-        // Face 1 sits ahead of the pivot along its own normal; face 0 the other way.
-        let z1 = RUNE_FACE_PIVOTS_M[1][2] + RUNE_FACE_FRONT_M;
-        let z0 = RUNE_FACE_PIVOTS_M[0][2] - RUNE_FACE_FRONT_M;
-        assert!(close(
-            front.translation_m,
-            [5.0 + z1, RUNE_FACE_PIVOTS_M[1][0], 2.093]
-        ));
-        assert!(close(
-            rear.translation_m,
-            [5.0 + z0, RUNE_FACE_PIVOTS_M[0][0], 2.093]
-        ));
-        // Both hubs keep up as up.
-        assert!(close(
-            rotate(front.rotation_wxyz, [0.0, 0.0, 1.0]),
-            [0.0, 0.0, 1.0]
-        ));
-        assert!(close(
-            rotate(rear.rotation_wxyz, [0.0, 0.0, 1.0]),
-            [0.0, 0.0, 1.0]
-        ));
-    }
-    #[test]
-    fn cad_outpost_forward_follows_the_asset_x_axis() {
-        // The blue outpost placement (see cad_assets tests).
-        let n = (0.716_301_943_f64.powi(2) + 0.697_790_46_f64.powi(2)).sqrt();
-        let root = gltf_root_pose(
-            [3.0917, 3.8674, 0.1907],
-            [0.0, 0.0, 0.716_301_943 / n, 0.697_790_46 / n],
-        );
-        let origin = cad_outpost_origin(&root);
-        assert!(close(origin.translation_m, [3.0917, 3.8674, 0.1907]));
-        assert!(close(
-            rotate(origin.rotation_wxyz, [1.0, 0.0, 0.0]),
-            [-1.0, 0.0, 0.0]
-        ));
-        let up = rotate(origin.rotation_wxyz, [0.0, 0.0, 1.0]);
-        assert!(up[2] > 0.999, "{up:?}");
     }
     #[test]
     fn chassis_is_set_down_on_the_ground_below_the_spawn_point() {
@@ -645,16 +523,14 @@ mod tests {
         ));
     }
     #[test]
-    fn layout_options_place_runes_outposts_and_the_referee() {
+    fn layout_options_select_the_floor_and_team_sides() {
         let cad = CadAssets {
             terrain_collision: None,
             rmul_2027: None,
             rmuc_2027: None,
-            season: rm_sim_world::season::Season::Rm2026,
-            rest_pose_only: false,
+            rest_pose_only: true,
             root: std::path::PathBuf::new(),
-            floor_top_cad_m: crate::cad_assets::FLOOR_TOP_CAD_M,
-            collision_solids: true,
+            floor_top_cad_m: 0.,
             floor: asset(0),
             arena_static: asset(0),
             rune: asset(1),
@@ -663,46 +539,22 @@ mod tests {
             tech_core: asset(2),
             static_assets: Vec::new(),
         };
-        let mut cad = cad;
-        cad.rune.placements[0] = gltf_root_pose(
-            [5.0, 0.0, 2.0],
-            quat_multiply(
-                quat_conjugate(RENDER_BASIS_WXYZ),
-                quat_axis_angle([0.0, 1.0, 0.0], std::f64::consts::PI),
-            ),
-        );
-        cad.outpost.placements = vec![
-            gltf_root_pose([3.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
-            gltf_root_pose([-3.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
-        ];
-        let options = LayoutOptions {
-            rune: Some(RuneKind::Big),
-            outpost_speed_rad_s: 1.0,
-            terrain: true,
-            referee: true,
-            projectile_policy: Default::default(),
-        };
+        let options = LayoutOptions::default();
         let config = field_config(&cad, &options);
-        assert!(config.runes.is_empty() && config.outposts.is_empty());
-        assert!(config.referee.is_none() && config.rmuc_2027.is_none());
+        assert!(config.rmuc_2027.is_none());
         assert_eq!(config.floor_height_m, CATCH_FLOOR_M);
         assert_eq!(side_team(0.0), Team::Red);
         assert_eq!(side_team(-0.1), Team::Blue);
         assert_eq!(default_spawn(Team::Red).0[0], 9.0);
         assert_eq!(default_spawn(Team::Blue), ([-9.0, 0.0, 1.0], 0.0));
-        assert!(Field::new(&field_config(&cad, &options)).is_ok());
+        assert!(Field::new(&config).is_ok());
         let plain = field_config(
             &cad,
             &LayoutOptions {
-                rune: None,
                 terrain: false,
-                referee: false,
-                projectile_policy: Default::default(),
                 ..options
             },
         );
-        assert!(plain.runes.is_empty());
-        assert!(plain.referee.is_none());
         assert_eq!(plain.floor_height_m, 0.0);
     }
 

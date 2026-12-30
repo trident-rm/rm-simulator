@@ -1,37 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-#[test]
-fn removed_runtime_configs_are_rejected_even_without_a_cad_host() {
-    use super::*;
-    let variants = [
-        FieldConfig {
-            referee: Some(RefereeConfig::default()),
-            ..Default::default()
-        },
-        FieldConfig {
-            runes: vec![RuneConfig::default()],
-            ..Default::default()
-        },
-        FieldConfig {
-            outposts: vec![OutpostConfig {
-                origin: Pose::default(),
-                pivot_cad_m: None,
-                speed_rad_s: 0.,
-            }],
-            ..Default::default()
-        },
-    ];
-    for config in variants {
-        assert!(
-            Field::new(&config)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("rm2026-final")
-        );
-    }
-    assert!(Field::new(&FieldConfig::default()).is_ok());
-}
 use super::*;
 #[test]
 fn instance_steps_preserve_clocks_partitioning_and_restore() {
@@ -113,8 +81,8 @@ fn thousand_hz_projectile_partition_and_restore_integrate_instance_dt() {
 fn ticks(ns: u64) -> u64 {
     ns.div_ceil(tick_ns())
 }
-/// A referee'd field with two pilots, a rune and both outposts, driven
-/// and shot at long enough for every rule to have moved.
+/// A bare field with two pilots, driven and shooting long enough for the
+/// physical state to have moved.
 fn busy_field(shoot: bool) -> (Field, u32) {
     let spawn = ChassisConfig::default().rest_height_m();
     let config = FieldConfig {
@@ -123,15 +91,7 @@ fn busy_field(shoot: bool) -> (Field, u32) {
                 config: ChassisConfig::default(),
                 team: Team::Red,
                 kind: RobotKind::Infantry,
-                // A heat limit the eight quick shots below stay under.
-                performance: Some(rm_sim_gameplay::Performance::Fixed(
-                    rm_sim_gameplay::Stats {
-                        max_hp: 200,
-                        chassis_power_w: 60,
-                        heat_limit: 1_000,
-                        cooling_per_s: 20,
-                    },
-                )),
+                performance: None,
                 spawn: Pose::at([0.0, 0.0, spawn]),
             },
             ChassisPlacement {
@@ -139,14 +99,12 @@ fn busy_field(shoot: bool) -> (Field, u32) {
                 team: Team::Blue,
                 kind: RobotKind::Infantry,
                 performance: None,
-                // Keep the second pilot clear of spent Rune rounds. A
+                // Keep the second pilot clear of spent rounds. A
                 // later robot/ball impact amplifies unretained contact-solver
                 // residuals and does not test checkpoint completeness.
                 spawn: Pose::at([1.5, -2.0, spawn]),
             },
         ],
-        runes: vec![],
-        outposts: vec![],
         ..FieldConfig::default()
     };
     let mut field = Field::new(&config).unwrap();
@@ -265,9 +223,7 @@ fn a_restored_field_keeps_stepping_like_the_one_it_came_from() {
         let (a, b) = (original.snapshot(), restored.snapshot());
         worst_chassis = worst_chassis.max(chassis_gap(&a, &b));
         worst_projectile = worst_projectile.max(projectile_gap(&a, &b));
-        assert_eq!(a.referee, b.referee, "referee state diverged");
-        assert_eq!(a.runes, b.runes, "rune state diverged");
-        assert_eq!(a.outposts, b.outposts, "outpost state diverged");
+        assert_eq!(a.restore, b.restore, "hidden state diverged");
         assert_eq!(a.tick, b.tick);
         assert_eq!(a.shots_fired, b.shots_fired);
         assert_eq!(a.hits_detected, b.hits_detected);
@@ -324,8 +280,7 @@ fn default_field_steps_deterministically_in_any_partition() {
     let snapshot = whole.snapshot();
     assert_eq!(snapshot.tick, 2_600);
     assert_eq!(snapshot.time_ns, 2_600 * tick_ns());
-    assert!(snapshot.outposts.is_empty());
-    assert!(snapshot.runes.is_empty());
+    assert!(snapshot.rmuc_2027.is_none() && snapshot.rmul_2027.is_none());
     // Reading a snapshot does not advance time.
     assert_eq!(whole.snapshot(), snapshot);
 }
@@ -367,12 +322,7 @@ fn ramp_field() -> FieldConfig {
         step_duration: StepDuration::default(),
         rmuc_2027: None,
         rmul_2027: None,
-        zones: Vec::new(),
-        bases: vec![],
-        runes: Vec::new(),
-        outposts: Vec::new(),
         floor_height_m: 0.0,
-        referee: None,
         projectile_policy: Default::default(),
         chassis: vec![ChassisPlacement {
             config: ChassisConfig::default(),
@@ -641,8 +591,6 @@ fn box_mesh(center: [f64; 3], half: f64) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
 #[test]
 fn dynamic_geometry_tracks_bodies_and_excludes_terrain() {
     let mut field = Field::new(&FieldConfig {
-        runes: Vec::new(),
-        outposts: Vec::new(),
         ..Default::default()
     })
     .unwrap();

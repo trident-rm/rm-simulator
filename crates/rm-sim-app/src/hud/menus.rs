@@ -1236,7 +1236,6 @@ mod escape_tests {
             "--listen",
             "127.0.0.1:0",
             "--no-field-collision",
-            "--no-rune",
             "--no-referee",
         ])
         .unwrap();

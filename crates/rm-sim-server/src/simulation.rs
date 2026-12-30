@@ -193,8 +193,6 @@ impl Simulation {
             &LayoutOptions {
                 terrain: true,
                 referee,
-                rune: None,
-                outpost_speed_rad_s: 0.0,
                 projectile_policy: Default::default(),
             },
         );
@@ -278,7 +276,6 @@ impl Simulation {
             cad.rmul_2027.is_none(),
             "RMUL CAD cannot be admitted as RMUC"
         );
-        cad.season.require_current()?;
         anyhow::ensure!(
             !options.referee || cad.rmuc_2027.is_some(),
             "RMUC 2027 matches require a bound field package; use --no-referee for rest-pose practice"
@@ -286,8 +283,8 @@ impl Simulation {
         Self::build_cad(cad, options, chassis, paused, progress)
     }
 
-    // Geometry construction is shared with historical regression fixtures. Only
-    // from_cad is public and admits application sessions.
+    // Geometry construction is shared with unbound test fixtures. Only from_cad
+    // is public and admits application sessions.
     fn build_cad(
         cad: &CadAssets,
         options: &LayoutOptions,
@@ -1866,11 +1863,9 @@ mod tests {
             terrain_collision: None,
             rmul_2027: None,
             rmuc_2027: None,
-            season: rm_sim_world::season::Season::Rm2026,
-            rest_pose_only: false,
+            rest_pose_only: true,
             root: std::path::PathBuf::from("missing-builder-test-package"),
-            floor_top_cad_m: crate::cad_assets::FLOOR_TOP_CAD_M,
-            collision_solids: false,
+            floor_top_cad_m: 0.,
             floor: asset(Vec::new()),
             arena_static: asset(Vec::new()),
             rune: asset(vec![rm_sim_world::Pose::at([5.0, 0.0, 2.0])]),
@@ -1882,8 +1877,6 @@ mod tests {
     }
     fn build_options() -> LayoutOptions {
         LayoutOptions {
-            rune: Some(rm_sim_world::RuneKind::Big),
-            outpost_speed_rad_s: 1.0,
             terrain: false,
             referee: true,
             projectile_policy: Default::default(),
@@ -1891,28 +1884,8 @@ mod tests {
     }
 
     #[test]
-    fn runtime_admission_rejects_archived_fields_before_geometry() {
-        for referee in [false, true] {
-            let mut options = build_options();
-            options.referee = referee;
-            options.terrain = true;
-            let mut events = Vec::new();
-            let error =
-                Simulation::from_cad(&cad_without_files(), &options, None, false, |event| {
-                    events.push(event)
-                })
-                .err()
-                .expect("2026 must be archived");
-            assert!(error.to_string().contains("rm2026-final"));
-            assert!(events.is_empty());
-        }
-    }
-
-    #[test]
     fn runtime_admission_requires_bindings_for_matches_but_allows_bare_practice() {
-        let mut cad = cad_without_files();
-        cad.season = rm_sim_world::season::Season::CURRENT;
-        cad.rest_pose_only = true;
+        let cad = cad_without_files();
         let mut options = build_options();
         let mut events = Vec::new();
         let error = Simulation::from_cad(&cad, &options, None, false, |event| events.push(event))
@@ -1923,24 +1896,16 @@ mod tests {
         options.referee = false;
         let simulation = Simulation::from_cad(&cad, &options, None, false, |_| {}).unwrap();
         let snapshot = simulation.snapshot();
-        assert!(snapshot.referee.is_none());
-        assert!(snapshot.runes.is_empty() && snapshot.outposts.is_empty());
+        assert!(snapshot.rmuc_2027.is_none());
     }
 
     #[test]
-    fn rest_pose_cad_has_no_old_referee_targets_or_zones() {
-        let mut cad = cad_without_files();
-        cad.season = rm_sim_world::season::Season::Rm2027;
-        cad.rest_pose_only = true;
-        let options = build_options(); // Explicitly asks for old targets and referee.
-        let config = field_config(&cad, &options);
-        assert!(config.runes.is_empty() && config.outposts.is_empty());
-        assert!(config.bases.is_empty() && config.zones.is_empty());
-        assert!(config.referee.is_none());
+    fn unbound_cad_has_no_match_authority() {
+        let cad = cad_without_files();
+        let options = build_options(); // Asks for a referee the package cannot bind.
+        assert!(field_config(&cad, &options).rmuc_2027.is_none());
         let mut simulation = Simulation::build_cad(&cad, &options, None, true, |_| {}).unwrap();
-        let snapshot = simulation.snapshot();
-        assert!(snapshot.runes.is_empty() && snapshot.outposts.is_empty());
-        assert!(snapshot.referee.is_none());
+        assert!(simulation.snapshot().rmuc_2027.is_none());
         assert!(
             simulation
                 .apply(&Command::Referee(RefereeCommand::StartMatch))
@@ -2023,9 +1988,6 @@ mod tests {
         assert_eq!(simulation.advance(1_000_000).unwrap(), 0);
         let snapshot = simulation.snapshot();
         assert!(snapshot.chassis.is_empty());
-        assert!(snapshot.runes.is_empty());
-        assert!(snapshot.outposts.is_empty());
-        assert!(snapshot.referee.is_none());
         assert!(snapshot.rmuc_2027.is_none());
 
         let local = simulation
@@ -2051,9 +2013,8 @@ mod tests {
     }
 
     #[test]
-    fn cad_construction_can_disable_chassis_runes_and_referee() {
+    fn cad_construction_can_disable_chassis_and_referee() {
         let mut options = build_options();
-        options.rune = None;
         options.referee = false;
         let mut simulation =
             Simulation::build_cad(&cad_without_files(), &options, None, false, |_| {}).unwrap();
@@ -2066,8 +2027,7 @@ mod tests {
                 .is_err()
         );
         let snapshot = simulation.snapshot();
-        assert!(snapshot.runes.is_empty());
-        assert!(snapshot.referee.is_none());
+        assert!(snapshot.rmuc_2027.is_none());
         assert!(snapshot.chassis.is_empty());
     }
 
@@ -2691,7 +2651,7 @@ mod tests {
             after.chassis.iter().find(|c| c.id == pilot),
             before.chassis.iter().find(|c| c.id == pilot)
         );
-        assert_eq!(after.referee, before.referee);
+        assert_eq!(after.rmuc_2027, before.rmuc_2027);
     }
 
     #[test]

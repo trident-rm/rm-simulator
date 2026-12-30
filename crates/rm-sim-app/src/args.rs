@@ -13,13 +13,6 @@ use crate::debug::CollisionView;
 /// (`--hit-flash-ms`). The rule manual gives no figure; this is short enough
 /// to read as a blink at the outpost's fastest detection interval.
 pub const DEFAULT_HIT_FLASH_MS: u64 = 50;
-/// Blink rate of an Activated rune's arms (`--rune-flash-hz`). Not in the
-/// rule text, which shows the activated rune fully lit (Figure 5-23); a
-/// visual aid, off with 0.
-pub const DEFAULT_RUNE_FLASH_HZ: f64 = 2.0;
-/// How many times an activated rune blinks before its arms stay lit.
-pub const DEFAULT_RUNE_FLASHES: u32 = 3;
-
 /// Temporary graphics preset selected for this launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum GraphicsPreset {
@@ -224,14 +217,13 @@ pub struct Args {
     #[arg(long, conflicts_with = "fly")]
     pub third_person: bool,
     /// Play on a remote host (`HOST:PORT`) instead of simulating locally; the
-    /// host decides the field, the rune and who drives the chassis. A remote host
+    /// host decides the field and who drives the chassis. A remote host
     /// also decides every shared host option below, so naming one with
     /// `--connect` is refused rather than silently ignored. `--robot` is the
     /// exception: it names the pilot, not the host, and travels with `Hello`.
     #[arg(
         long,
         conflicts_with_all = [
-            "outpost_speed_rad_s",
             "muzzle_speed_m_s",
             "fire_rate_hz",
             "max_fire_rate_hz",
@@ -241,8 +233,6 @@ pub struct Args {
             "spread_distribution",
             "spread_seed",
             "no_projectile_retirement",
-            "big_rune",
-            "no_rune",
             "no_field_collision",
             "no_referee",
             "listen",
@@ -261,12 +251,6 @@ pub struct Args {
     /// Player name shown to other clients.
     #[arg(long, default_value = "pilot")]
     pub name: String,
-    /// Blink rate of an activated rune's arms; 0 keeps them lit.
-    #[arg(long, default_value_t = DEFAULT_RUNE_FLASH_HZ)]
-    pub rune_flash_hz: f64,
-    /// Number of blinks after activation before the arms stay lit (0 blinks forever).
-    #[arg(long, default_value_t = DEFAULT_RUNE_FLASHES)]
-    pub rune_flashes: u32,
     /// How long a struck light bar shows grey.
     #[arg(long, default_value_t = DEFAULT_HIT_FLASH_MS)]
     pub hit_flash_ms: u64,
@@ -716,8 +700,6 @@ mod tests {
         let args = Args::try_parse_from(["rm-simulator"]).unwrap();
         assert!(args.connect.is_none() && args.host.listen.is_none() && args.host.http.is_none());
         assert_eq!(args.team, TeamArg::Red);
-        assert_eq!(args.rune_flash_hz, DEFAULT_RUNE_FLASH_HZ);
-        assert_eq!(args.rune_flashes, DEFAULT_RUNE_FLASHES);
         assert_eq!(args.hit_flash_ms, DEFAULT_HIT_FLASH_MS);
         let hosting =
             Args::try_parse_from(["rm-simulator", "--listen", "--http", "--team", "blue"]).unwrap();
@@ -736,21 +718,13 @@ mod tests {
             Args::try_parse_from(["rm-simulator", "--connect", "host:7700", "--fly"]).unwrap();
         assert_eq!(client.connect.as_deref(), Some("host:7700"));
         assert!(Args::try_parse_from(["rm-simulator", "--connect", "h:1", "--listen"]).is_err());
-        assert!(Args::try_parse_from(["rm-simulator", "--connect", "h:1", "--big-rune"]).is_err());
         assert!(
             Args::try_parse_from(["rm-simulator", "--connect", "h:1", "--no-referee"]).is_err()
         );
-        // Every host-owned option is refused rather than silently ignored:
-        // the remote host decides the rune motion too.
+        // Every host-owned option is refused rather than silently ignored.
         assert!(
-            Args::try_parse_from([
-                "rm-simulator",
-                "--connect",
-                "h:1",
-                "--outpost-speed-rad-s",
-                "0.4"
-            ])
-            .is_err()
+            Args::try_parse_from(["rm-simulator", "--connect", "h:1", "--fire-rate-hz", "10"])
+                .is_err()
         );
         assert!(
             Args::try_parse_from(["rm-simulator", "--connect", "h:1", "--start-paused"]).is_err()

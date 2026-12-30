@@ -24,8 +24,6 @@ fn main() -> anyhow::Result<()> {
     } else {
         use rm_sim_world::{Field, FieldConfig, Pose, projectile::WorldPhysics};
         let mut field = Field::new(&FieldConfig {
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })?;
         let mut physics = WorldPhysics::new(&[], 0.);

@@ -22,8 +22,6 @@ fn main() -> anyhow::Result<()> {
     let mut field = Field::new(&layout::field_config(
         &cad,
         &layout::LayoutOptions {
-            rune: None,
-            outpost_speed_rad_s: 0.4,
             terrain: true,
             referee: false,
             projectile_policy: Default::default(),

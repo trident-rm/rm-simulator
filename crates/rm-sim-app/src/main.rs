@@ -42,9 +42,6 @@ mod staging;
 #[cfg(not(target_arch = "wasm32"))]
 mod steam_support;
 mod supply;
-#[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
-mod test_fixtures;
 mod title;
 mod ui_theme;
 #[cfg(not(target_arch = "wasm32"))]

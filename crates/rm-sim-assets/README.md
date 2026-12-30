@@ -3,7 +3,7 @@
 # rm-sim-assets
 
 Verified field-package import without a server, match runtime or renderer.
-Physics supplies FLU poses and gameplay supplies season/rule identities; this
+Physics supplies FLU poses and gameplay supplies rule identities; this
 crate never depends on world, Bevy, GNS or the server.
 
 - `arena`: complete terrain loading, containment boundaries and shared cooked arena recipes.

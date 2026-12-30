@@ -20,7 +20,6 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use rm_sim_render::{
-    RenderingConfig,
     cad::{CadSceneConfig, CadSceneStatus},
     flu_position,
     sync::{SceneInput, SceneState},
@@ -131,13 +130,9 @@ fn poll_preload(world: &mut World) {
         return;
     };
     if let Ok(cad) = cad {
-        let args = &world.resource::<crate::title::BaseArgs>().0;
-        let instances = scene::cad_instances(&cad, !args.host.no_rune, true);
+        let instances = scene::cad_instances(&cad);
         world.resource_mut::<CadSceneStatus>().expected = instances.len();
-        world.insert_resource(CadSceneConfig {
-            instances,
-            rendering: RenderingConfig::field(),
-        });
+        world.insert_resource(CadSceneConfig { instances });
         world.insert_resource(CadCache(cad));
     }
 }
@@ -470,16 +465,9 @@ fn poll(world: &mut World) {
             .get_resource::<CadCache>()
             .is_none_or(|cache| cache.0.root != cad.root)
         {
-            let instances = scene::cad_instances(
-                &cad,
-                !args.host.no_rune,
-                !opened.session.snapshot.bases.is_empty(),
-            );
+            let instances = scene::cad_instances(&cad);
             world.resource_mut::<CadSceneStatus>().expected = instances.len();
-            world.insert_resource(CadSceneConfig {
-                instances,
-                rendering: RenderingConfig::field(),
-            });
+            world.insert_resource(CadSceneConfig { instances });
         }
         world.insert_resource(CadCache(cad));
         world.insert_resource(CollisionDebug::new(args.collision_view));
@@ -629,8 +617,6 @@ fn enter(world: &mut World, screen: Screen) {
 fn teardown(world: &mut World) {
     despawn_all::<Splash>(world);
     despawn_all::<rm_sim_render::rune::RuneVisual>(world);
-    despawn_all::<rm_sim_render::outpost::OutpostArmor>(world);
-    despawn_all::<rm_sim_render::outpost::BaseArmor>(world);
     despawn_all::<crate::hud::HudRoot>(world);
     despawn_all::<crate::hud::VideoBlackout>(world);
     despawn_all::<crate::scene::PracticeFloor>(world);

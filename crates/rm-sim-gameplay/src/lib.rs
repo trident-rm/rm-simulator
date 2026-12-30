@@ -13,7 +13,6 @@ mod performance;
 pub mod rmuc_2027;
 /// Standalone RMUL 2027 V1.0.0 3v3 and Infantry authorities.
 pub mod rmul_2027;
-pub mod season;
 mod state;
 pub use performance::*;
 pub use state::*;

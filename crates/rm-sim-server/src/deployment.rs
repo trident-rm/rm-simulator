@@ -2,7 +2,7 @@
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Shared staging placement boundary. This is the simulator's approved base
 //! ring, not a rulebook starting-zone assertion. The outer footprint follows
-//! the base area registered from Figure 5-24 in world `zones.rs`; the inner
+//! the base area registered from 2026 Figure 5-24; the inner
 //! platform was traced from the default field-package minimap.
 use rm_sim_world::Team;
 

@@ -31,7 +31,6 @@ struct EmbeddedHost {
     server: Server,
     _http: Option<rm_sim_server::http::HttpServer>,
 }
-pub use rm_sim_presentation::FlashSettings;
 /// Replay state owned and reset by the session, independent of presentation and transport.
 struct PredictionState {
     worker: Option<crate::prediction::PredictionWorker>,
@@ -126,8 +125,8 @@ pub struct Session {
     weapon_update_pending: bool,
     /// Everyone on the field, this player included.
     pub roster: Vec<PlayerInfo>,
-    /// Flash timings the scene adapter uses for hits and activated runes.
-    pub flash: FlashSettings,
+    /// How long a detected armor hit shows its strike flash, in nanoseconds.
+    pub hit_flash_ns: u64,
     /// The CAD collision proxies are in the world.
     /// Recent notices with the world time they arrived.
     pub notices: VecDeque<(u64, String)>,
@@ -234,7 +233,6 @@ impl Session {
         args.host
             .validate_competition_assets()
             .map_err(anyhow::Error::msg)?;
-        cad.season.require_current()?;
         anyhow::ensure!(
             cad.rmul_2027 == args.host.competition.rmul_format(),
             "CAD package does not match the selected competition"
@@ -393,17 +391,11 @@ impl Session {
         spawn: [f64; 3],
         progress: impl Fn(f32, &str),
     ) -> anyhow::Result<Opened> {
-        cad.season.require_current()?;
         anyhow::ensure!(
             cad.rmul_2027 == args.host.competition.rmul_format(),
             "CAD package does not match the selected competition"
         );
         client.set_time_source(time.clone());
-        let flash = FlashSettings {
-            hit_flash_ns: args.hit_flash_ms * 1_000_000,
-            rune_flash_hz: args.rune_flash_hz.max(0.0),
-            rune_flashes: args.rune_flashes,
-        };
         let welcome = client.welcome().clone();
         anyhow::ensure!(
             args.host.competition == welcome.competition,
@@ -463,21 +455,13 @@ impl Session {
             );
         }
 
-        anyhow::ensure!(
-            snapshot.rmuc_2027.is_some()
-                || (snapshot.referee.is_none()
-                    && snapshot.runes.is_empty()
-                    && snapshot.outposts.is_empty()
-                    && snapshot.bases.is_empty()),
-            "host runs archived 2026 rules; use Git tag rm2026-final or connect to an RMUC 2027 host"
-        );
         if snapshot
             .restore
             .as_ref()
             .is_some_and(|r| r.rmuc_2027.is_some())
         {
             anyhow::ensure!(
-                cad.season == rm_sim_world::season::Season::Rm2027 && cad.rmuc_2027.is_some(),
+                cad.rmuc_2027.is_some(),
                 "host runs RMUC 2027 V1.0.0; load its bound 2027 field package"
             );
             anyhow::ensure!(
@@ -615,7 +599,7 @@ impl Session {
             weapon_defaults: weapon,
             weapon_update_pending: false,
             roster,
-            flash,
+            hit_flash_ns: args.hit_flash_ms * 1_000_000,
             notices: VecDeque::new(),
             shot_rejection_count: 0,
             last_shot_rejection: None,
@@ -1549,13 +1533,8 @@ pub(crate) fn test_session(paused: bool) -> Session {
 #[cfg(test)]
 fn test_session_mode(paused: bool, predict: bool, time: TimeSource) -> Session {
     use clap::Parser;
-    let mut args = Args::try_parse_from([
-        "rm-simulator",
-        "--no-field-collision",
-        "--no-rune",
-        "--no-referee",
-    ])
-    .unwrap();
+    let mut args =
+        Args::try_parse_from(["rm-simulator", "--no-field-collision", "--no-referee"]).unwrap();
     args.host.start_paused = paused;
     args.no_prediction = !predict;
     let cad = test_cad_assets();
@@ -1582,11 +1561,9 @@ pub(crate) fn test_cad_assets() -> CadAssets {
         terrain_collision: None,
         rmul_2027: None,
         rmuc_2027: None,
-        season: rm_sim_world::season::Season::Rm2027,
         rest_pose_only: true,
         root: "unused".into(),
         floor_top_cad_m: 0.0,
-        collision_solids: false,
         floor: asset.clone(),
         arena_static: asset.clone(),
         rune: asset.clone(),
@@ -1635,11 +1612,9 @@ pub(crate) fn practice_assets() -> CadAssets {
         terrain_collision: None,
         rmul_2027: None,
         rmuc_2027: None,
-        season: rm_sim_world::season::Season::Rm2027,
         rest_pose_only: true,
         root: Default::default(),
         floor_top_cad_m: 0.0,
-        collision_solids: false,
         floor: asset.clone(),
         arena_static: asset.clone(),
         rune: asset.clone(),
@@ -1657,7 +1632,7 @@ mod tests {
     fn rmul_competition_admission_includes_practice_without_a_referee() {
         use clap::Parser;
         use rm_sim_server::host_args::Competition;
-        assert!(crate::scene::cad_instances(&practice_assets(), true, true).is_empty());
+        assert!(crate::scene::cad_instances(&practice_assets()).is_empty());
         for (competition, referee) in [Competition::Rmul2027, Competition::RmulInfantry2027]
             .into_iter()
             .flat_map(|competition| [false, true].map(|referee| (competition, referee)))
@@ -1712,32 +1687,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn runtime_admission_rejects_2026_before_connecting_to_a_host() {
-        use clap::Parser;
-        let args = Args::try_parse_from(["rm-simulator", "--connect", "127.0.0.1:1"]).unwrap();
-        let mut cad = test_cad_assets();
-        cad.season = rm_sim_world::season::Season::Rm2026;
-        let error = Session::open(&args, &cad, [0.; 3], 0., |_, _| {
-            panic!("must reject before connecting")
-        })
-        .err()
-        .expect("archived field must be rejected");
-        assert!(error.to_string().contains("rm2026-final"));
-    }
-
-    #[test]
-    fn runtime_admission_rejects_legacy_authority_before_it_can_be_hosted() {
-        let config = rm_sim_world::FieldConfig {
-            referee: Some(rm_sim_world::RefereeConfig::default()),
-            ..Default::default()
-        };
-        let error = rm_sim_world::Field::new(&config)
-            .err()
-            .expect("archived authority removed");
-        assert!(error.to_string().contains("rm2026-final"));
     }
 
     #[test]

@@ -399,7 +399,7 @@ pub fn dynamic_colliders(
         .iter()
         .map(|(part, mesh)| (mesh.clone(), part.transform(scene)))
         .collect();
-    for transform in primitive_transforms(scene, &session.snapshot) {
+    for transform in primitive_transforms(scene) {
         wanted.push((if transform.0 { sphere } else { cube }.clone(), transform.1));
     }
     let mut occupied = vec![false; wanted.len()];
@@ -432,11 +432,8 @@ pub fn dynamic_colliders(
     }
 }
 
-fn primitive_transforms(
-    scene: &rm_sim_render::sync::SceneState,
-    snapshot: &rm_sim_world::FieldSnapshot,
-) -> Vec<(bool, Transform)> {
-    use rm_sim_world::projectile::{RUNE_HOUSING_HALF_M, SMALL_ARMOR_HOUSING_HALF_M};
+fn primitive_transforms(scene: &rm_sim_render::sync::SceneState) -> Vec<(bool, Transform)> {
+    use rm_sim_world::projectile::SMALL_ARMOR_HOUSING_HALF_M;
     let small = SMALL_ARMOR_HOUSING_HALF_M.map(|x| x as f32);
     let mut result = Vec::new();
     for chassis in &scene.chassis {
@@ -468,25 +465,6 @@ fn primitive_transforms(
     for outpost in &scene.outposts {
         for pose in outpost.armors {
             result.push((false, box_transform(pose_transform(pose), small, true)));
-        }
-    }
-    for (rune, state) in scene.runes.iter().zip(&snapshot.runes) {
-        for mut face in rm_sim_world::rune::target_poses(
-            crate::frames::to_pose(rune.hub_pose),
-            state.target_radius_m,
-            rune.angle_rad,
-        ) {
-            // Match the physics scoring face's outward normal on rune housings.
-            let [w, x, y, z] = face.rotation_wxyz;
-            face.rotation_wxyz = [-z, y, -x, w];
-            result.push((
-                false,
-                box_transform(
-                    crate::frames::transform_of(&face),
-                    RUNE_HOUSING_HALF_M.map(|x| x as f32),
-                    true,
-                ),
-            ));
         }
     }
     for ball in &scene.projectiles {
@@ -625,7 +603,7 @@ mod tests {
                 0.,
                 (frame as f64 * 0.1).sin(),
             ];
-            let shapes = primitive_transforms(&scene, snapshot);
+            let shapes = primitive_transforms(&scene);
             assert_eq!(
                 shapes[0].1.translation,
                 flu_position(scene.chassis[0].pose.translation_m)
@@ -708,8 +686,6 @@ mod tests {
     #[test]
     fn worker_builds_from_owned_physics_shapes() {
         let mut field = rm_sim_world::Field::new(&rm_sim_world::FieldConfig {
-            runes: Vec::new(),
-            outposts: Vec::new(),
             ..Default::default()
         })
         .unwrap();

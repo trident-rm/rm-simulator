@@ -3,7 +3,7 @@
 //! Deterministic bounded fixtures shared by regression checks and the CPU probe.
 use rm_sim_world::{
     ArmorHit, ArmorTarget, Caliber, ChassisConfig, ChassisPlacement, Field, FieldConfig,
-    FieldSnapshot, OutpostSnapshot, Pose, RobotKind, RuneKind, RuneSnapshot, RuneState, Team,
+    FieldSnapshot, Pose, RobotKind, Team,
     rmuc_2027::{Config, Detector, RuneGeometry, Tower},
 };
 
@@ -69,11 +69,6 @@ pub fn fixture(native: bool, flashing: bool) -> FieldSnapshot {
             first_contact_ns: None,
             dwell_since_ns: None,
         }));
-    if !native {
-        snapshot.runes.push(rune(Pose::at([6., 0., 1.6])));
-        snapshot.outposts.push(outpost(Pose::at([3., 0., 0.])));
-        snapshot.outposts.push(outpost(Pose::at([-3., 0., 0.])));
-    }
     snapshot.time_ns = 300_000_000;
     snapshot.tick = 38;
     if let Some(state) = &mut snapshot.rmuc_2027 {
@@ -124,42 +119,6 @@ pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
 
-pub fn rune(hub_pose: Pose) -> RuneSnapshot {
-    RuneSnapshot {
-        motion: None,
-        kind: RuneKind::Small,
-        active_blades: [true, false, false, false, false],
-        completed_groups: 0,
-        angular_speed_rad_s: std::f64::consts::PI / 3.,
-        time_ns: 0,
-        hub_pose,
-        target_radius_m: 0.7,
-        angle_rad: 0.,
-        state: RuneState::Activating,
-        active_blade: Some(0),
-        activated: [false; 5],
-        target_poses: rm_sim_world::rune::target_poses(hub_pose, 0.7, 0.),
-        state_since_ns: 0,
-    }
-}
-pub fn outpost(origin: Pose) -> OutpostSnapshot {
-    let mut snapshot = OutpostSnapshot {
-        speed_rad_s: rm_sim_world::outpost::DEFAULT_SPEED_RAD_S,
-        pivot_cad_m: rm_sim_world::outpost::PIVOT_CAD_M,
-        time_ns: 0,
-        origin,
-        angle_rad: 0.,
-        armors: vec![],
-        hp: 1000,
-        destroyed: false,
-        started_ns: None,
-        stopped_ns: None,
-        homing: false,
-    };
-    snapshot.rebuild_armors();
-    snapshot
-}
-
 use rm_sim_presentation as adapter;
 use rm_sim_render::{
     sync::{ProjectileAppearance, SceneState},
@@ -171,18 +130,12 @@ pub fn adapt(
     scene: &mut SceneState,
     targets: &mut Vec<TargetAppearance>,
 ) {
-    let flash = adapter::FlashSettings {
-        hit_flash_ns: 50_000_000,
-        rune_flash_hz: 2.,
-        rune_flashes: 3,
-    };
-    let hits: Vec<_> = adapter::flashing(snapshot, flash.hit_flash_ns).collect();
+    let hits: Vec<_> = adapter::flashing(snapshot, 50_000_000).collect();
     let presentation_ns = snapshot.time_ns + 123_000_000;
-    if retained {
-        adapter::scene_state_into(snapshot, flash, presentation_ns, &hits, scene);
-    } else {
-        *scene = adapter::scene_state_with_hits(snapshot, flash, presentation_ns, &hits);
+    if !retained {
+        *scene = SceneState::default();
     }
+    adapter::scene_state_into(snapshot, scene);
     scene.projectiles.clear();
     scene
         .projectiles

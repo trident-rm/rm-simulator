@@ -18,7 +18,7 @@ with compression skipped.
 | `src/cad_assets.rs` | Compatibility facade over `rm-sim-assets`, retaining native runtime binding validation. |
 | `collision_mesh`, `math`, `semantics` | Compatibility re-exports of standalone asset loading, FLU math and source metadata. |
 | `src/base_layout.rs` | Reproducible base scoring frames fitted at load time from checksum-verified CAD. |
-| `src/layout.rs` | `FieldConfig` from `LayoutOptions`: rune hubs, outpost origins, terrain, team spawn slots and the `ChassisSpawner`. |
+| `src/layout.rs` | `FieldConfig` from `LayoutOptions`: native match bindings, terrain, team spawn slots and the `ChassisSpawner`. |
 | `src/simulation.rs` | `Simulation`: the paused flag, bounded real-time advance, command application and chassis spawning per player. |
 | `src/clock.rs` | The place host-side code reads the wall clock; tests hand it a `ManualTime` instead. |
 | `src/host.rs` | The single-owner worker: roster, command ordering, snapshot capture and its bounded mailbox. |

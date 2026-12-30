@@ -10,8 +10,7 @@ or depends on Bevy, rendering, transport or background workers.
 `FieldConfig::default()` creates a bare physical world. A match requires native
 `rmuc_2027::Config` detector/zone bindings for RMUC, or an explicit
 `rmul_2027` format for the approximate RMUL practice world. The two are
-mutually exclusive in configuration and checkpoints. Historical rule configurations are
-rejected; use `rm2026-final` to run a 2026 match.
+mutually exclusive in configuration and checkpoints.
 
 | Module | Responsibility |
 |---|---|
@@ -21,8 +20,8 @@ rejected; use `rm2026-final` to run a 2026 match.
 | `rmul_2027` | Distinct RMUL authority and explicit practice RFID/installation adapter |
 | `assembly`, `energy_unit` | Persistent articulated manipulation and physical Units |
 | `scoring` | Contact detection and native rule consequences |
-| `referee` | Shared commands and serialized presentation records; no historical scheduler |
-| `rune`, `outpost`, `base`, `zones` | Shared records and pure geometric helpers |
+| `referee` | Referee commands, robot classes and prescribed scenery at rest |
+| `rune`, `outpost` | Rune hit reports, armor geometry constants and pure pose helpers |
 | `chassis`, `projectile` | Physical exports and serialized contact reports |
 
 `Field::restore` reconstructs the whole field using its checkpoint plus shared

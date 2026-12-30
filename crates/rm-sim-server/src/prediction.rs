@@ -53,8 +53,6 @@ impl PredictionScene {
         let mut field = rm_sim_world::Field::new(&crate::layout::field_config(
             cad,
             &LayoutOptions {
-                rune: Some(rm_sim_world::RuneKind::Small),
-                outpost_speed_rad_s: 0.0,
                 terrain: true,
                 referee: true,
                 projectile_policy: Default::default(),
@@ -369,7 +367,7 @@ impl Replayer {
         }
     }
     /// Stand the whole field up again at the owner's checkpoint tick. The rules
-    /// are time-parameterised, so runes, outposts and the referee catch up from
+    /// are time-parameterised, so the native authority catches up from
     /// the context tick on the first step instead of being extrapolated.
     fn restore(&self, replay: &Replay, start_ns: u64) -> Result<Field, &'static str> {
         let mut context = (*replay.snapshot).clone();

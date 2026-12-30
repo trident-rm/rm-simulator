@@ -1165,14 +1165,10 @@ mod tests {
     #[test]
     fn into_flu_moves_the_cad_floor_top_to_zero() {
         let mesh = CollisionMesh {
-            vertices_m: vec![[
-                1.0,
-                crate::cad_assets::CENTER_CAD_Y_M,
-                crate::cad_assets::FLOOR_TOP_CAD_M,
-            ]],
+            vertices_m: vec![[1.0, crate::cad_assets::CENTER_CAD_Y_M, -1.5]],
             triangles: Vec::new(),
         }
-        .into_flu(crate::cad_assets::FLOOR_TOP_CAD_M);
+        .into_flu(-1.5);
         assert!(
             mesh.vertices_m[0]
                 .iter()

@@ -973,8 +973,8 @@ pub enum Command {
         /// defeat.
         chassis: u32,
     },
-    /// Buy one ammunition unit for this pilot from team gold. 2026 buys ten
-    /// 17 mm rounds or one 42 mm round; native 2027 chooses ten zone rounds or
+    /// Buy one ammunition unit for this pilot from team gold. A 17 mm
+    /// robot gets ten zone rounds or
     /// 100 delayed remote rounds according to the robot's service detection.
     BuyAmmo {
         /// The sender's own chassis.
@@ -1006,8 +1006,8 @@ pub enum Command {
         /// Sender's own defeated chassis identity.
         chassis: u32,
     },
-    /// Choose performance for this pilot's own robot class. 2026 §5.4.2 locks
-    /// choices while running; native 2027 §5.5.2 locks each selected component.
+    /// Choose performance for this pilot's own robot class; §5.5.2 locks
+    /// each selected component for the round.
     SetPerformance {
         /// The sender's own chassis.
         chassis: u32,

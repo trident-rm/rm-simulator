@@ -1,29 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Extracted RMUC CAD scenery. Static instances are rigid; rune faces and outpost
-//! rotors follow the caller's scene state. Loading is asynchronous and reported
+//! Extracted RMUC CAD scenery. Static instances are rigid; bound joints
+//! follow the caller's scene state. Loading is asynchronous and reported
 //! through `CadSceneStatus`. No rules, collision or scoring live here.
 use crate::sync::{SceneInput, SceneSyncSet};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState},
-    log::warn_once,
     prelude::*,
     world_serialization::WorldInstanceReady,
 };
 use std::collections::HashMap;
 
-/// One rune face node inside an imported rune asset.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CadRuneFace {
-    /// glTF node name, for example `face_1`.
-    pub node: String,
-    /// Index into `SceneState::runes`.
-    pub rune: u32,
-    /// +1 when the node's local +Z is the face normal, -1 for the rear face.
-    pub spin: f32,
-    /// Owning team, supplied by the application.
-    pub color: crate::TeamColor,
-}
 /// A source optical material driven by a caller-owned detector appearance.
 ///
 /// ```
@@ -56,31 +43,11 @@ pub enum CadRole {
         scene: usize,
         /// Exported joints to bind, by `extras.rm.id`.
         joints: Vec<CadJoint>,
-        /// Node ids whose imported meshes the caller's overlays replace.
-        hidden_ids: Vec<String>,
-        /// Preserve rune optics when joint binding replaces the legacy motion path.
-        rune_faces: Vec<CadRuneFace>,
         /// Exact source optical surfaces, replacing filled detector overlays.
         target_lights: Vec<CadTargetLight>,
     },
-    /// Rigid scenery. An override recolours the materials the CAD left
-    /// unpainted (the converter's near-white cream, see [`is_unpainted`])
-    /// and leaves painted ones alone.
-    Static {
-        /// Replacement colour for the exporter's unpainted cream, or none.
-        base_color: Option<Color>,
-    },
-    /// A legacy rune asset whose named face nodes rotate with the scene state.
-    Rune {
-        /// One entry per imported face node.
-        faces: Vec<CadRuneFace>,
-    },
-    /// The `rotor` node follows `SceneState::outposts[outpost].angle_rad`;
-    /// imported `rotor/armor_*` meshes are hidden so caller-owned optics replace them.
-    Outpost {
-        /// Index into `SceneState::outposts`.
-        outpost: u32,
-    },
+    /// Rigid scenery in its source colours.
+    Static,
 }
 /// A caller-owned link from rule state to an exported joint coordinate.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,8 +115,6 @@ pub struct CadInstance {
 pub struct CadScenePlugin {
     /// Assets to load, in spawn order; indices must stay stable.
     pub instances: Vec<CadInstance>,
-    /// Appearance applied to scenery and rune emblem materials.
-    pub rendering: crate::RenderingConfig,
 }
 /// Initial scene instances, or instances supplied before loading begins.
 /// Once spawning starts, callers must preserve existing instance indices.
@@ -157,8 +122,6 @@ pub struct CadScenePlugin {
 pub struct CadSceneConfig {
     /// Assets to load, in spawn order.
     pub instances: Vec<CadInstance>,
-    /// Appearance applied to scenery and rune emblem materials.
-    pub rendering: crate::RenderingConfig,
 }
 /// Asynchronous load progress, polled by the application.
 #[derive(Resource)]
@@ -194,33 +157,10 @@ pub struct HiddenCadInstances(pub std::collections::BTreeSet<usize>);
 /// Whether the CAD scenery draws at all; hide it to look at overlays alone.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneryVisibility(pub bool);
-/// A rune face node that turns about its local +Z by `spin` times the rune angle.
-#[derive(Component)]
-struct FaceRest {
-    rune: u32,
-    spin: f32,
-    rest: Transform,
-}
-/// Cap primitives inherit the rotating face through the identity hub node and
-/// counter-rotate so the centre emblem stays upright.
-#[derive(Component)]
-struct CapRest {
-    rune: u32,
-    spin: f32,
-    rest: Transform,
-}
-/// An outpost rotor node that turns about its local +Y by the caller's angle.
-#[derive(Component)]
-struct RotorRest {
-    outpost: u32,
-    rest: Transform,
-}
-
 impl Plugin for CadScenePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CadSceneConfig {
             instances: self.instances.clone(),
-            rendering: self.rendering,
         })
         .insert_resource(CadSceneStatus {
             expected: self.instances.len(),
@@ -235,7 +175,6 @@ impl Plugin for CadScenePlugin {
             Update,
             (
                 check_loading,
-                sync_cad.after(SceneSyncSet),
                 sync_joints.after(SceneSyncSet),
                 apply_scenery_visibility,
             ),
@@ -293,33 +232,6 @@ fn spawn(
     }
 }
 
-/// Extracted hub caps: 53 mm radius, |z| = 124.8..172.3 mm in hub coordinates.
-/// Require the whole primitive inside that envelope so the large hub housing keeps rotating.
-fn is_rune_center_cap(mesh: &Mesh) -> bool {
-    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-    else {
-        return false;
-    };
-    const CAP_RADIUS_M: f32 = 0.054;
-    !positions.is_empty()
-        && positions.iter().all(|[x, y, z]| {
-            x * x + y * y <= CAP_RADIUS_M * CAP_RADIUS_M && (0.124..=0.173).contains(&z.abs())
-        })
-}
-/// The flat emblem on the cap face: radius under 52 mm on the outer plane.
-fn is_rune_center_emblem(mesh: &Mesh) -> bool {
-    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-    else {
-        return false;
-    };
-    !positions.is_empty()
-        && positions
-            .iter()
-            .all(|[x, y, z]| x * x + y * y <= 0.052 * 0.052 && (0.171..=0.173).contains(&z.abs()))
-}
-
 /// Index a ready instance: tag meshes, bind joints and swap scenery materials.
 #[allow(clippy::too_many_arguments)]
 fn loaded(
@@ -328,7 +240,6 @@ fn loaded(
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
     mesh_handles: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
     names: Query<(&Name, &Transform)>,
     semantics: Query<(&bevy::gltf::GltfExtras, &Transform)>,
     config: Res<CadSceneConfig>,
@@ -349,8 +260,6 @@ fn loaded(
     };
     if let CadRole::Semantic {
         joints,
-        hidden_ids,
-        rune_faces,
         target_lights,
         ..
     } = &instance.role
@@ -375,9 +284,6 @@ fn loaded(
                     binding: joint.clone(),
                     rest: *transform,
                 });
-            }
-            if hidden_ids.iter().any(|hidden| hidden == id) {
-                commands.entity(child).insert(Visibility::Hidden);
             }
         }
         if bound.len() != joints.len() {
@@ -432,146 +338,26 @@ fn loaded(
                 return;
             }
         }
-        if rune_faces.is_empty() {
-            status.loaded += 1;
-            info!(
-                file = instance.file,
-                joints = bound.len(),
-                "semantic CAD instance ready"
-            );
-            return;
-        }
-    }
-    let faces = match &instance.role {
-        CadRole::Rune { faces } => faces.as_slice(),
-        CadRole::Semantic { rune_faces, .. } => rune_faces.as_slice(),
-        _ => &[],
-    };
-    let emblems_by_face: Vec<_> = faces
-        .iter()
-        .map(|face| {
-            let (base_color, emission) = face.color.light();
-            materials.add(StandardMaterial {
-                base_color,
-                emissive: if config.rendering.is_lit() {
-                    emission * config.rendering.emissive_strength
-                } else {
-                    LinearRgba::BLACK
-                },
-                unlit: !config.rendering.is_lit(),
-                emissive_exposure_weight: 1.0,
-                ..default()
-            })
-        })
-        .collect();
-    for emblem in &emblems_by_face {
-        crate::quality::register_emission(
-            &mut commands,
-            &materials,
-            emblem,
-            config.rendering.emissive_strength,
+        status.loaded += 1;
+        info!(
+            file = instance.file,
+            joints = bound.len(),
+            "semantic CAD instance ready"
         );
+        return;
     }
     let mut cache = HashMap::new();
-    let mut emblems = Vec::new();
     for child in children.iter_descendants(event.entity) {
-        if let Ok((name, transform)) = names.get(child) {
-            match &instance.role {
-                CadRole::Static { .. } | CadRole::Semantic { .. } => {}
-                CadRole::Rune { faces } => {
-                    for (face, emblem) in faces.iter().zip(&emblems_by_face) {
-                        if name.as_str() == face.node {
-                            commands.entity(child).insert(FaceRest {
-                                rune: face.rune,
-                                spin: face.spin,
-                                rest: *transform,
-                            });
-                        }
-                        if name.as_str().strip_suffix("/hub") != Some(face.node.as_str()) {
-                            continue;
-                        }
-                        for primitive in children.iter_descendants(child) {
-                            let Ok(handle) = mesh_handles.get(primitive) else {
-                                continue;
-                            };
-                            let Some(mesh) = meshes.get(handle.id()) else {
-                                continue;
-                            };
-                            if is_rune_center_cap(mesh)
-                                && let Ok((_, rest)) = names.get(primitive)
-                            {
-                                commands.entity(primitive).insert(CapRest {
-                                    rune: face.rune,
-                                    spin: face.spin,
-                                    rest: *rest,
-                                });
-                            }
-                            if is_rune_center_emblem(mesh) {
-                                emblems.push((primitive, face.clone(), emblem.clone()));
-                            }
-                        }
-                    }
-                }
-                CadRole::Outpost { outpost } => {
-                    if name.as_str() == "rotor" {
-                        commands.entity(child).insert(RotorRest {
-                            outpost: *outpost,
-                            rest: *transform,
-                        });
-                    }
-                    if name.as_str().starts_with("rotor/armor_") {
-                        commands.entity(child).insert(Visibility::Hidden);
-                    }
-                }
-            }
-            // Fixed semantic logos retain hub-local geometry, but are no longer
-            // descendants of the spinning face. Recolour only the emblem primitive.
-            for (face, emblem) in faces.iter().zip(&emblems_by_face) {
-                if name.as_str() != format!("rune/fixed/face_{}/logo", face.rune) {
-                    continue;
-                }
-                for primitive in children.iter_descendants(child) {
-                    if mesh_handles
-                        .get(primitive)
-                        .ok()
-                        .and_then(|h| meshes.get(h.id()))
-                        .is_some_and(is_rune_center_emblem)
-                    {
-                        emblems.push((primitive, face.clone(), emblem.clone()));
-                    }
-                }
-            }
-        }
         if let Ok(handle) = handles.get(child) {
             let replacement = cache.entry(handle.id()).or_insert_with(|| {
                 let original = materials.get(handle.id()).expect("loaded CAD material");
-                let material =
-                    scenery_material(original, &instance.role, !faces.is_empty(), instance.team);
+                let material = scenery_material(original, instance.team);
                 materials.add(material)
             });
             commands
                 .entity(child)
                 .insert(MeshMaterial3d(replacement.clone()));
         }
-    }
-    for (primitive, face, emblem) in emblems {
-        if let Ok((_, original)) = names.get(primitive) {
-            let mut rest = *original;
-            // The imported R sits 0.1 mm behind its backing disk. Lift the
-            // artwork just past the disk, toward this face's viewer.
-            rest.translation.z += face.spin * 0.0003;
-            commands.entity(primitive).insert(rest);
-            if matches!(instance.role, CadRole::Rune { .. }) {
-                commands.entity(primitive).insert(CapRest {
-                    rune: face.rune,
-                    spin: face.spin,
-                    rest,
-                });
-            }
-        }
-        commands
-            .entity(primitive)
-            .insert(MeshMaterial3d(emblem.clone()));
     }
     status.loaded += 1;
     info!(
@@ -582,14 +368,11 @@ fn loaded(
     );
 }
 
-/// Recolour imported scenery for team paint, unpainted-cream overrides and rune
-/// faces.
+/// Recolour imported scenery for team paint and flatten its surface response.
 // Embedded artwork carries its colour, alpha mask and PBR settings in glTF.
-// Legacy colour-only scenery keeps the existing CAD presentation overrides.
+// Colour-only scenery keeps its source colours with a matte finish.
 fn scenery_material(
     original: &StandardMaterial,
-    role: &CadRole,
-    has_rune_faces: bool,
     team: Option<crate::TeamColor>,
 ) -> StandardMaterial {
     let mut material = original.clone();
@@ -606,24 +389,6 @@ fn scenery_material(
                 crate::TeamColor::Blue => Color::srgb(0.035, 0.22, 0.95),
             };
         }
-    }
-    match role {
-        CadRole::Static {
-            base_color: Some(color),
-        } if is_unpainted(material.base_color) => material.base_color = *color,
-        _ if has_rune_faces => {
-            // Lit blade artwork is supplied by the caller's overlay; keep the
-            // CAD's painted red/blue regions dark so only real lights glow.
-            let c = material.base_color.to_srgba();
-            let min = c.red.min(c.green).min(c.blue);
-            let max = c.red.max(c.green).max(c.blue);
-            if c.red.max(c.blue) - c.green > 0.15 {
-                material.base_color = Color::srgb(0.06, 0.06, 0.06);
-            } else if min > 0.7 && max - min < 0.15 {
-                material.base_color = Color::srgb(0.22, 0.22, 0.22);
-            }
-        }
-        _ => {}
     }
     material.metallic = 0.;
     material.perceptual_roughness = 0.8;
@@ -654,49 +419,6 @@ fn check_loading(
             error!("{message}");
             status.failed = Some(message);
             return;
-        }
-    }
-}
-
-/// Turn rune faces, hub caps and outpost rotors from the caller's scene state.
-#[allow(clippy::type_complexity)]
-fn sync_cad(
-    input: Res<SceneInput>,
-    mut faces: Query<(&FaceRest, &mut Transform), (Without<CapRest>, Without<RotorRest>)>,
-    mut caps: Query<(&CapRest, &mut Transform), (Without<FaceRest>, Without<RotorRest>)>,
-    mut rotors: Query<(&RotorRest, &mut Transform), (Without<FaceRest>, Without<CapRest>)>,
-) {
-    let Some(scene) = &input.0 else { return };
-    let rune_angle = |rune: u32| {
-        let angle = scene.runes.get(rune as usize).map(|r| r.angle_rad as f32);
-        if angle.is_none() {
-            warn_once!("CAD rune face {rune} is absent from scene input");
-        }
-        angle
-    };
-    for (face, mut pose) in &mut faces {
-        if let Some(angle) = rune_angle(face.rune) {
-            let mut wanted = face.rest;
-            wanted.rotate_local_z(face.spin * angle);
-            pose.set_if_neq(wanted);
-        }
-    }
-    for (cap, mut pose) in &mut caps {
-        if let Some(angle) = rune_angle(cap.rune) {
-            pose.set_if_neq(
-                Transform::from_rotation(Quat::from_rotation_z(-cap.spin * angle))
-                    .mul_transform(cap.rest),
-            );
-        }
-    }
-    for (rotor, mut pose) in &mut rotors {
-        match scene.outposts.get(rotor.outpost as usize) {
-            Some(outpost) => {
-                let mut wanted = rotor.rest;
-                wanted.rotate_local_y(outpost.angle_rad as f32);
-                pose.set_if_neq(wanted);
-            }
-            None => warn_once!("CAD outpost {} is absent from scene input", rotor.outpost),
         }
     }
 }
@@ -751,27 +473,6 @@ fn sync_joints(input: Res<SceneInput>, mut joints: Query<(&JointRest, &mut Trans
     }
 }
 
-/// The CAD exporter's default for faces nobody coloured: a near-white cream
-/// (about `(1, 1, 0.95)` sRGB, yellow-tinted). Painted faces are darker,
-/// saturated, or plain white like the field's line markings.
-///
-/// ```
-/// use bevy::prelude::Color;
-/// use rm_sim_render::cad::is_unpainted;
-///
-/// // A scenery override may recolour only the exporter's cream.
-/// assert!(is_unpainted(Color::srgb(1.0, 1.0, 0.949)));
-/// // Field line markings are pure white and keep their colour.
-/// assert!(!is_unpainted(Color::WHITE));
-/// assert!(!is_unpainted(Color::srgb(1.0, 0.03, 0.03)));
-/// ```
-pub fn is_unpainted(color: Color) -> bool {
-    let c = color.to_srgba();
-    let min = c.red.min(c.green).min(c.blue);
-    let max = c.red.max(c.green).max(c.blue);
-    min > 0.7 && max - min < 0.15 && c.green - c.blue > 0.02
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,30 +482,22 @@ mod tests {
             base_color: Color::srgb(1.0, 0.0, 0.0),
             ..default()
         };
-        let role = CadRole::Static { base_color: None };
-        let blue = scenery_material(&red, &role, false, Some(crate::TeamColor::Blue))
+        let blue = scenery_material(&red, Some(crate::TeamColor::Blue))
             .base_color
             .to_srgba();
         assert!(blue.blue > blue.red);
-        assert_eq!(
-            scenery_material(&red, &role, false, None).base_color,
-            red.base_color
-        );
+        assert_eq!(scenery_material(&red, None).base_color, red.base_color);
         let white = StandardMaterial {
             base_color: Color::WHITE,
             ..default()
         };
         assert_eq!(
-            scenery_material(&white, &role, false, Some(crate::TeamColor::Blue)).base_color,
+            scenery_material(&white, Some(crate::TeamColor::Blue)).base_color,
             Color::WHITE
         );
     }
 
-    use crate::sync::{OutpostAppearance, RuneAppearance, SceneState};
-    fn mesh(points: Vec<[f32; 3]>) -> Mesh {
-        Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
-    }
+    use crate::sync::{OutpostAppearance, SceneState};
     #[test]
     fn textured_artwork_preserves_tint_alpha_and_pbr_settings() {
         let original = StandardMaterial {
@@ -816,10 +509,7 @@ mod tests {
             double_sided: true,
             ..default()
         };
-        let role = CadRole::Static {
-            base_color: Some(Color::BLACK),
-        };
-        let textured = scenery_material(&original, &role, true, None);
+        let textured = scenery_material(&original, Some(crate::TeamColor::Blue));
         assert_eq!(textured.base_color_texture, original.base_color_texture);
         assert_eq!(textured.base_color, original.base_color);
         assert_eq!(textured.alpha_mode, original.alpha_mode);
@@ -830,9 +520,10 @@ mod tests {
             base_color_texture: None,
             ..original
         };
+        // Near-white and beige CAD paint keeps its source colour.
         assert_eq!(
-            scenery_material(&untextured, &role, false, None).base_color,
-            Color::BLACK
+            scenery_material(&untextured, None).base_color,
+            Color::srgb(1.0, 1.0, 0.949)
         );
     }
 
@@ -1012,140 +703,5 @@ mod tests {
         assert!(!status(1).ready());
         assert!(status(2).ready());
         assert!(status(3).ready());
-    }
-    #[test]
-    fn center_cap_envelope_matches_both_faces_and_excludes_housing() {
-        assert!(is_rune_center_cap(&mesh(vec![
-            [0.053, 0., 0.1248],
-            [-0.053, 0., 0.1723],
-            [0., 0.053, 0.1723],
-        ])));
-        assert!(is_rune_center_cap(&mesh(vec![[0., 0., -0.1722]])));
-        assert!(!is_rune_center_cap(&mesh(vec![
-            [0., 0., 0.1723],
-            [0.303, 0., 0.1723]
-        ])));
-        assert!(!is_rune_center_cap(&mesh(vec![[0., 0., -0.0438]])));
-        assert!(!is_rune_center_cap(&mesh(vec![])));
-        assert!(!is_rune_center_cap(&mesh(vec![[f32::NAN, 0., 0.17]])));
-        assert!(is_rune_center_emblem(&mesh(vec![
-            [0.038, 0., 0.1722],
-            [0., 0., -0.1722]
-        ])));
-        assert!(!is_rune_center_emblem(&mesh(vec![[0.053, 0., 0.1248]])));
-        // Actual R artwork reaches 50.93 mm; the black disk reaches 53 mm.
-        assert!(is_rune_center_emblem(&mesh(vec![[0.05093, 0., 0.1722]])));
-        assert!(!is_rune_center_emblem(&mesh(vec![[0.053, 0., 0.1723]])));
-    }
-    #[test]
-    fn faces_caps_and_rotors_follow_scene_state_with_their_spin_sign() {
-        let mut app = App::new();
-        app.add_plugins(bevy::transform::TransformPlugin)
-            .init_resource::<SceneInput>()
-            .add_systems(Update, sync_cad);
-        let base = Transform::from_xyz(0.1, 2., -5.);
-        let front = app
-            .world_mut()
-            .spawn((
-                FaceRest {
-                    rune: 0,
-                    spin: 1.,
-                    rest: base,
-                },
-                base,
-            ))
-            .id();
-        let rear = app
-            .world_mut()
-            .spawn((
-                FaceRest {
-                    rune: 1,
-                    spin: -1.,
-                    rest: base,
-                },
-                base,
-            ))
-            .id();
-        let hub = app
-            .world_mut()
-            .spawn((Transform::default(), ChildOf(front)))
-            .id();
-        let rest = Transform::from_xyz(0., 0., 0.17);
-        let cap = app
-            .world_mut()
-            .spawn((
-                CapRest {
-                    rune: 0,
-                    spin: 1.,
-                    rest,
-                },
-                rest,
-                ChildOf(hub),
-            ))
-            .id();
-        let rotor_rest = Transform::from_xyz(0., 1.14, 0.);
-        let rotor = app
-            .world_mut()
-            .spawn((
-                RotorRest {
-                    outpost: 0,
-                    rest: rotor_rest,
-                },
-                rotor_rest,
-            ))
-            .id();
-        let appearance = |angle_rad| RuneAppearance {
-            hub_pose: crate::PoseFlu::default(),
-            angle_rad,
-            overlay_angle_rad: None,
-            active_blades: [false; 5],
-            activated_blades: [false; 5],
-            fully_activated: false,
-            progress_stages: [false; 5],
-            hit_flash: [false; 5],
-        };
-        for angle in [0., 0.7, 1.2, 3.1_f32] {
-            app.world_mut().resource_mut::<SceneInput>().0 = Some(SceneState {
-                runes: vec![appearance(angle as f64), appearance(angle as f64)],
-                outposts: vec![OutpostAppearance {
-                    disabled: false,
-                    origin: crate::PoseFlu::default(),
-                    angle_rad: angle as f64,
-                    armors: [crate::PoseFlu::default(); 3],
-                    hit_flash: [false; 3],
-                }],
-                ..Default::default()
-            });
-            app.update();
-            let check = |entity, expected: Quat| {
-                let actual = app.world().get::<Transform>(entity).unwrap().rotation;
-                for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                    assert!((actual * axis - expected * axis).length() < 1e-6);
-                }
-            };
-            check(front, Quat::from_rotation_z(angle));
-            check(rear, Quat::from_rotation_z(-angle));
-            check(rotor, Quat::from_rotation_y(angle));
-            let cap_pose = app
-                .world()
-                .get::<GlobalTransform>(cap)
-                .unwrap()
-                .compute_transform();
-            assert!((cap_pose.translation - base.mul_transform(rest).translation).length() < 1e-6);
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                assert!((cap_pose.rotation * axis - axis).length() < 1e-6);
-            }
-        }
-    }
-    #[test]
-    fn unpainted_is_the_exporters_cream_only() {
-        assert!(is_unpainted(Color::srgb(1.0, 1.0, 0.949)));
-        assert!(is_unpainted(Color::srgb(1.0, 1.0, 0.888)));
-        // Field line markings are pure white and stay white.
-        assert!(!is_unpainted(Color::WHITE));
-        assert!(!is_unpainted(Color::srgb(0.98, 0.98, 0.98)));
-        assert!(!is_unpainted(Color::srgb(0.2, 0.2, 0.2)));
-        assert!(!is_unpainted(Color::srgb(1.0, 0.03, 0.03)));
-        assert!(!is_unpainted(Color::srgb(0.6, 0.6, 1.0)));
     }
 }

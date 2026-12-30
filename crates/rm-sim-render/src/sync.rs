@@ -57,17 +57,6 @@ pub struct OutpostAppearance {
     pub hit_flash: [bool; FACE_COUNT],
 }
 
-/// One live base: the poses of its seven armor plates and their light state.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BaseAppearance {
-    /// True once the base has no HP left; its light bars go dark.
-    pub disabled: bool,
-    /// Plate poses in world FLU metres, one per plate.
-    pub plates: [PoseFlu; 7],
-    /// Plates whose light bars show the grey strike flash.
-    pub hit_flash: [bool; 7],
-}
-
 /// A projectile at its current displayed position.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectileAppearance {
@@ -171,8 +160,6 @@ pub struct ChassisAppearance {
 /// Absent entries leave visuals alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneState {
-    /// Base visuals, indexed by the base's own order.
-    pub bases: Vec<BaseAppearance>,
     /// Caller-owned normalized position along the base dart target rail.
     pub dart_target_fraction: f32,
     /// Each team's base gate travel, 0 shut to 1 open; 0 is red and 1 is blue.
@@ -208,41 +195,8 @@ impl Plugin for SceneSyncPlugin {
             .init_resource::<SceneInput>()
             .add_systems(
                 Update,
-                (sync_bases, sync_outposts, sync_rune, sync_rune_effects).in_set(SceneSyncSet),
+                (sync_outposts, sync_rune, sync_rune_effects).in_set(SceneSyncSet),
             );
-    }
-}
-
-/// Pose base plates and swap their light materials from `SceneState::bases`.
-fn sync_bases(
-    input: Res<SceneInput>,
-    mut armor: Query<(&crate::outpost::BaseArmor, &mut Transform)>,
-    mut lights: Query<(
-        &crate::outpost::BaseArmorLight,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
-) {
-    let Some(scene) = &input.0 else { return };
-    for (armor, mut transform) in &mut armor {
-        if let Some(base) = scene.bases.get(armor.0.outpost as usize) {
-            let mut wanted = Transform::default();
-            apply_pose(&mut wanted, base.plates[armor.0.face as usize]);
-            wanted.rotate_local_y(std::f32::consts::PI);
-            if *transform != wanted {
-                *transform = wanted;
-            }
-        }
-    }
-    for (light, mut material) in &mut lights {
-        let light = &light.0;
-        if let Some(base) = scene.bases.get(light.outpost as usize) {
-            ArmorState::resolve(base.disabled, base.hit_flash[light.face as usize]).apply_tracked(
-                &mut material,
-                &light.lit,
-                &light.struck,
-                &light.disabled,
-            );
-        }
     }
 }
 
@@ -496,10 +450,6 @@ mod tests {
         app.world_mut()
             .spawn((light(), MeshMaterial3d(lit.clone())));
         app.world_mut().spawn((
-            crate::outpost::BaseArmorLight(light()),
-            MeshMaterial3d(lit.clone()),
-        ));
-        app.world_mut().spawn((
             RuneTargetLight {
                 rune: 0,
                 id: 0,
@@ -509,11 +459,6 @@ mod tests {
             MeshMaterial3d(lit.clone()),
         ));
         app.world_mut().resource_mut::<SceneInput>().0 = Some(SceneState {
-            bases: vec![BaseAppearance {
-                disabled: false,
-                plates: [PoseFlu::default(); 7],
-                hit_flash: [false; 7],
-            }],
             outposts: vec![OutpostAppearance {
                 disabled: false,
                 origin: PoseFlu::default(),
@@ -534,18 +479,17 @@ mod tests {
             ..Default::default()
         });
         app.update();
-        assert_eq!(app.world().resource::<Writes>().0, 3);
+        assert_eq!(app.world().resource::<Writes>().0, 2);
         app.update();
         assert_eq!(app.world().resource::<Writes>().0, 0);
         {
             let mut input = app.world_mut().resource_mut::<SceneInput>();
             let scene = input.0.as_mut().unwrap();
-            scene.bases[0].hit_flash[0] = true;
             scene.outposts[0].hit_flash[0] = true;
             scene.runes[0].hit_flash[0] = true;
         }
         app.update();
-        assert_eq!(app.world().resource::<Writes>().0, 3);
+        assert_eq!(app.world().resource::<Writes>().0, 2);
         app.update();
         assert_eq!(app.world().resource::<Writes>().0, 0);
         let late = app

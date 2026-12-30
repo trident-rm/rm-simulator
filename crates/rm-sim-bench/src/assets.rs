@@ -21,6 +21,8 @@ struct Manifest {
     rmul2027_format: Option<String>,
     schema_version: u32,
     units: String,
+    #[serde(default)]
+    season: Option<String>,
     floor_top_source_z_m: Option<f64>,
     assets: BTreeMap<String, Asset>,
     #[serde(default)]
@@ -59,6 +61,12 @@ fn read(path: &Path) -> anyhow::Result<Manifest> {
         data.schema_version == 1 && data.units == "metres",
         "unsupported manifest units/schema"
     );
+    ensure!(
+        data.season.as_deref() == Some("2027"),
+        "{}: unsupported package season {:?}; expected \"2027\"",
+        path.display(),
+        data.season.as_deref().unwrap_or("missing")
+    );
     Ok(data)
 }
 fn safe(root: &Path, file: &str) -> anyhow::Result<PathBuf> {
@@ -73,18 +81,19 @@ fn safe(root: &Path, file: &str) -> anyhow::Result<PathBuf> {
 ///
 /// Reads `manifest.json` and `equipment/manifest.json`, then places `floor`, `arena-static`,
 /// `rune`, `outpost`, the manifest's extra static assets, `base` and `tech-core`. The playing
-/// floor top comes from the manifest's `floor_top_source_z_m` and falls back to the V2.0.0 pad
-/// height of -1.5304 m. Placements are source-arena coordinates: `y` is shifted by the arena
+/// floor top comes from the manifest's required `floor_top_source_z_m`. Placements are source-arena coordinates: `y` is shifted by the arena
 /// centre 1.6243436 m and `z` by the floor top, then converted to Bevy axes. `floor` and
 /// `arena-static` use the identity placement because their manifests carry none. Bases, energy
-/// cores and the outpost take the red team colour at x >= 0 m and blue below. The floor and
-/// arena-static override unpainted materials with a fixed grey, which replaces the V2.0.0
-/// exporter's cream with a neutral surface.
+/// cores and the outpost take the red team colour at x >= 0 m and blue below. Every
+/// other material keeps its source colour, as in the application.
 pub fn load(root: &Path) -> anyhow::Result<Loaded> {
     let arena = read(&root.join("manifest.json"))?;
     let equipment = read(&root.join("equipment/manifest.json"))?;
     // Same fitted CAD frame as server/cad_assets.rs, but no simulator dependency.
-    let floor = arena.floor_top_source_z_m.unwrap_or(-1.5304);
+    let floor = Context::context(
+        arena.floor_top_source_z_m,
+        "manifest lacks floor_top_source_z_m",
+    )?;
     ensure!(
         floor.is_finite() && (-3. ..=0.).contains(&floor),
         "invalid floor reference"
@@ -170,13 +179,7 @@ pub fn load(root: &Path) -> anyhow::Result<Loaded> {
                             TeamColor::Blue
                         },
                     ),
-                    role: CadRole::Static {
-                        base_color: match name.as_str() {
-                            "floor" => Some(Color::srgb(0.24, 0.25, 0.27)),
-                            "arena-static" => Some(Color::srgb(0.60, 0.61, 0.63)),
-                            _ => None,
-                        },
-                    },
+                    role: CadRole::Static,
                 });
             }
         }

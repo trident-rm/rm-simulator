@@ -12,11 +12,7 @@ supply observations and explicit nanosecond durations.
 | `rmuc_2027` | Territory control, combat, economy, field benefits, traversal, Rune, assembly and adaptive armor |
 | `rmul_2027` | RMUL format/revision identity, fixed rosters, combat, control, economy and round results |
 | `state`, `performance` | Shared identities, serialized records and physical model descriptors |
-| `season` | Source identities and current-runtime admission |
 | `coverage` | Shared mechanic identifiers |
-
-The 2026 engine and policy implementations are archived at `rm2026-final`.
-Shared data records do not provide a runnable 2026 game.
 
 Run `just gameplay-test` for native rules and partitioning tests, and
 `just gameplay-demo` for a round with capture, scoring and Base destruction.
@@ -24,5 +20,5 @@ Run `just gameplay-test` for native rules and partitioning tests, and
 measures native round stepping without external assets.
 
 See [gameplay](../../docs/gameplay.md), [rules](../../docs/rules-2027.md) and
-[archive instructions](../../docs/seasons.md). Dependencies remain `serde` and
+[supported competitions](../../docs/seasons.md). Dependencies remain `serde` and
 `thiserror`; no other simulator crate is permitted.

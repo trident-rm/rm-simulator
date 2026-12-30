@@ -7,14 +7,12 @@
 #![deny(missing_docs)]
 
 pub mod assembly;
-pub mod base;
-pub mod energy_unit;
-pub use base::{BaseConfig, BaseSnapshot};
 pub mod chassis;
 mod config;
-pub use config::{ChassisPlacement, FieldConfig, OutpostConfig, RuneConfig};
+pub mod energy_unit;
+pub use config::{ChassisPlacement, FieldConfig};
 mod snapshot;
-pub use snapshot::{ArmorSnapshot, FieldRestore, FieldSnapshot};
+pub use snapshot::{FieldRestore, FieldSnapshot};
 pub mod outpost;
 pub mod projectile;
 pub mod referee;
@@ -24,28 +22,20 @@ pub mod rule_adapters;
 pub mod rune;
 mod scoring;
 pub mod session;
-pub mod zones;
 
 pub use chassis::{ChassisCommand, ChassisConfig, ChassisSnapshot, WheelContact, WheelSnapshot};
-pub use outpost::{Outpost, OutpostSnapshot};
 pub use projectile::{
     ArmorHit, ArmorTarget, Caliber, ProjectileSnapshot, Rejection, SMALL_ARMOR_HOUSING_HALF_M,
     Shot, StaticGeometry,
 };
 use projectile::{Contact, HIT_MEMORY_NS, TargetFace, TargetFrames, WorldPhysics};
-pub use referee::{
-    BuffState, MatchPhase, Referee, RefereeCommand, RefereeConfig, RefereeEvent, RefereeSnapshot,
-    RobotConfig, RobotKind, RobotSnapshot, RuneStage, StampClock, Team, TeamSnapshot, TimedEvent,
-};
+pub use referee::{RefereeCommand, RobotKind, Team};
 pub use rm_sim_physics::control::{DriveControl, WheelTorques};
-use rune::RuneError;
-pub use rune::{BigRuneMotion, HitOutcome, Rune, RuneKind, RuneSnapshot, RuneState};
+pub use rune::HitOutcome;
 pub use session::{MatchCheckpoint, MatchSession};
 
 /// Native gameplay authority and shared serialized records.
 pub use rm_sim_gameplay as gameplay;
-/// Season identities and admission checks shared with standalone gameplay.
-pub use rm_sim_gameplay::season;
 pub use rm_sim_physics::{Pose, StepDuration, tick_ns};
 
 /// Everything a `Field` can refuse: an invalid layout, a launch the referee
@@ -53,12 +43,6 @@ pub use rm_sim_physics::{Pose, StepDuration, tick_ns};
 /// whose snapshot disagrees with the geometry on hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FieldError {
-    /// A rune pose or motion parameter failed validation (section 5.5.2 bounds).
-    #[error("invalid rune configuration: {0}")]
-    Rune(#[from] RuneError),
-    /// An outpost origin, pivot or speed failed validation.
-    #[error("invalid outpost configuration: {0}")]
-    Outpost(&'static str),
     /// The shot could not be launched, for example at a defeated shooter.
     #[error("invalid shot: {0}")]
     Shot(&'static str),
@@ -82,7 +66,7 @@ pub enum FieldError {
     Restore(&'static str),
 }
 
-/// The single admitted authority. Wire DTOs retain their historical optional fields.
+/// The single admitted authority. Snapshots carry each competition as an optional record.
 enum Authority {
     Bare,
     Rmuc(Box<rmuc_2027::State>),
@@ -131,7 +115,7 @@ impl Authority {
 }
 
 /// The complete field: one physics world holding projectiles and chassis, with
-/// the runes, outposts, bases and optional referee on top. Reading a snapshot
+/// the optional native match authority on top. Reading a snapshot
 /// never advances time.
 ///
 /// ```rust
@@ -162,7 +146,6 @@ pub struct Field {
 }
 impl Field {
     /// Build a native match from source bindings, or a bare physical world.
-    /// Historical rule configurations are rejected with the archive tag.
     ///
     /// ```
     /// use rm_sim_world::{Field, FieldConfig};
@@ -171,16 +154,6 @@ impl Field {
     /// assert!(field.snapshot().chassis.is_empty());
     /// ```
     pub fn new(config: &FieldConfig) -> Result<Self, FieldError> {
-        if config.referee.is_some()
-            || !config.runes.is_empty()
-            || !config.outposts.is_empty()
-            || !config.bases.is_empty()
-            || !config.zones.is_empty()
-        {
-            return Err(FieldError::Restore(
-                "2026 runtime removed; use rm2026-final",
-            ));
-        }
         if config.rmuc_2027.is_some() && config.rmul_2027.is_some() {
             return Err(FieldError::Restore("mixed competition configuration"));
         }
@@ -517,9 +490,9 @@ impl Field {
         }
         Ok(id)
     }
-    /// Buy one pilot ammunition unit during a round. Legacy 2026 uses ten
-    /// 17 mm rounds or one 42 mm round; native 2027 chooses ten zone rounds or
-    /// 100 remote rounds with six-second delivery (Tables 5-7–5-9).
+    /// Buy one pilot ammunition unit during a round. A 17 mm
+    /// robot gets ten zone rounds or 100 remote rounds with six-second delivery
+    /// (Tables 5-7–5-9).
     pub fn buy_ammo(&mut self, chassis: u32, caliber: Caliber) -> Result<(), FieldError> {
         if let Some(state) = self.authority.rmuc_mut() {
             let heavy =
@@ -565,8 +538,6 @@ impl Field {
     /// };
     ///
     /// let mut field = Field::new(&FieldConfig {
-    ///     runes: vec![],
-    ///     outposts: vec![],
     ///     ..FieldConfig::default()
     /// })
     /// .unwrap();
@@ -725,8 +696,6 @@ impl Field {
     ///         kind: RobotKind::Infantry,
     ///         performance: None,
     ///     }],
-    ///     runes: vec![],
-    ///     outposts: vec![],
     ///     ..FieldConfig::default()
     /// };
     /// let mut field = Field::new(&config).unwrap();
@@ -909,10 +878,6 @@ impl Field {
     pub fn chassis_positions_m(&self) -> impl Iterator<Item = [f64; 3]> + '_ {
         self.physics.chassis_positions_m()
     }
-    /// Shared presentation compatibility view; native towers live in `rmuc_2027`.
-    pub fn outposts(&self) -> &[OutpostSnapshot] {
-        &[]
-    }
     /// Ticks elapsed since the field was built.
     pub fn tick(&self) -> u64 {
         self.tick
@@ -924,14 +889,6 @@ impl Field {
     /// `tick` times the instance step duration: never the host clock.
     pub fn time_ns(&self) -> u64 {
         self.tick * self.step_duration().as_ns()
-    }
-    /// Shared presentation compatibility view; native Runes live in `rmuc_2027`.
-    pub fn runes(&self) -> &[RuneSnapshot] {
-        &[]
-    }
-    /// Shared compatibility view; always absent. Read `rmuc_2027` for live rules.
-    pub fn referee(&self) -> Option<&RefereeSnapshot> {
-        None
     }
     /// Supply the host's random shared rotor direction for the next 2027 round.
     /// The selected sign is carried into the match checkpoint at Start.
@@ -1209,21 +1166,24 @@ impl Field {
     /// Advance exactly `ticks` instance steps. Stepping
     /// in pieces equals one large step.
     /// Projectiles and chassis are integrated tick by tick. With no active
-    /// bodies and no referee, rune state advances directly to the target time.
+    /// bodies and no referee, time advances directly to the target.
     ///
     /// ```rust
-    /// use rm_sim_world::{Field, FieldConfig, tick_ns};
+    /// use rm_sim_world::{Caliber, Field, FieldConfig, Pose, Shot, tick_ns};
     ///
     /// let mut whole = Field::new(&FieldConfig::default()).unwrap();
     /// let mut split = Field::new(&FieldConfig::default()).unwrap();
-    /// whole.step(1_000).unwrap();
-    /// for ticks in [1, 249, 333, 417] {
+    /// for field in [&mut whole, &mut split] {
+    ///     field.fire(Pose::at([0., 0., 1.]), Shot::at_limit(Caliber::Mm17), None).unwrap();
+    /// }
+    /// whole.step(100).unwrap();
+    /// for ticks in [1, 24, 33, 42] {
     ///     split.step(ticks).unwrap();
     /// }
-    /// assert_eq!(whole.tick(), 1_000);
-    /// assert_eq!(whole.time_ns(), 1_000 * tick_ns());
+    /// assert_eq!(whole.tick(), 100);
+    /// assert_eq!(whole.time_ns(), 100 * tick_ns());
     /// // Partitioning the ticks does not change the result.
-    /// assert_eq!(whole.snapshot().runes, split.snapshot().runes);
+    /// assert_eq!(whole.snapshot(), split.snapshot());
     /// ```
     pub fn step(&mut self, ticks: u64) -> Result<(), FieldError> {
         self.step_with_hits(ticks, &mut |_| {})
@@ -1353,14 +1313,10 @@ impl Field {
             }
         }
     }
-    /// Buff point footprints this field reports contacts for.
-    pub fn zones(&self) -> &[zones::ZoneArea] {
-        &[]
-    }
     /// Resolve match state only when articulated scenery actually needs it.
     fn sync_mechanisms(&mut self) {
         if self.physics.has_mechanisms() {
-            let mut state = referee::mechanism_view(None, self.time_ns());
+            let mut state = referee::rest_mechanisms();
             if let Some(r) = self.authority.rmuc() {
                 state.outpost_angle_rad = Team::BOTH.map(|t| r.angle_rad(t));
                 state.rune_angle_rad = r

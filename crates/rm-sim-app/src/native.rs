@@ -164,7 +164,6 @@ pub(crate) fn run_with_args(mut args: crate::args::Args) -> AppExit {
         .add_plugins(crate::screenshot::ScreenshotReadinessPlugin)
         .add_plugins(CadScenePlugin {
             instances: Vec::new(),
-            rendering: RenderingConfig::field(),
         })
         // Venue-like haze instead of a black void beyond the field edge.
         .insert_resource(ClearColor(Color::srgb(0.13, 0.15, 0.19)))

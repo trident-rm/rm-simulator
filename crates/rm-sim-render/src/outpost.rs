@@ -35,13 +35,7 @@ pub struct OutpostArmorLight {
     /// Unpowered white-plastic diffuser material.
     pub disabled: Handle<StandardMaterial>,
 }
-/// One base armor face, placed from `SceneState::bases` like an outpost face.
-#[derive(Component)]
-pub struct BaseArmor(pub OutpostArmor);
-/// One base armor light bar, driven from `SceneState::bases`.
-#[derive(Component)]
-pub struct BaseArmorLight(pub OutpostArmorLight);
-/// Armor faces on one outpost; a base instead draws seven plates.
+/// Armor faces on one outpost.
 pub const FACE_COUNT: usize = 3;
 
 /// Dull grey for a light bar that has just registered a strike.
@@ -56,7 +50,7 @@ pub fn struck_material(rendering: RenderingConfig) -> StandardMaterial {
     }
 }
 
-/// Caller-supplied geometry and appearance for one outpost or base armor face.
+/// Caller-supplied geometry and appearance for one outpost armor face.
 pub struct OutpostOptics {
     /// Housing boxes as (offset, size) in the armor's FLU frame: x outward normal.
     pub boxes: Vec<([f32; 3], [f32; 3])>,
@@ -81,34 +75,6 @@ pub fn spawn(
     config: &OutpostOptics,
     atlas: &ArmorAtlas,
     color: TeamColor,
-) {
-    spawn_optics(commands, meshes, materials, id, config, atlas, color, false);
-}
-/// Spawn the caller-owned optics for one live base. The seven plates follow
-/// `SceneState::bases[id]`.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_base(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    id: u32,
-    config: &OutpostOptics,
-    atlas: &ArmorAtlas,
-    color: TeamColor,
-) {
-    spawn_optics(commands, meshes, materials, id, config, atlas, color, true);
-}
-/// Shared builder behind `spawn` and `spawn_base`; `base` selects seven plates.
-#[allow(clippy::too_many_arguments)]
-fn spawn_optics(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    id: u32,
-    config: &OutpostOptics,
-    atlas: &ArmorAtlas,
-    color: TeamColor,
-    base: bool,
 ) {
     let lit = config.rendering.is_lit();
     let dark = materials.add(StandardMaterial {
@@ -138,11 +104,7 @@ fn spawn_optics(
     let struck = materials.add(struck_material(config.rendering));
     let ink = materials.add(atlas.material(config.rendering));
     let panel = meshes.add(Rectangle::new(config.face_size_m[0], config.face_size_m[1]));
-    let pattern = if base {
-        ArmorPattern::BaseSmall
-    } else {
-        ArmorPattern::Outpost
-    };
+    let pattern = ArmorPattern::Outpost;
     let artwork = meshes.add(atlas.mesh(pattern, config.face_size_m[1]));
     let bar = meshes.add(diffuser_mesh(0.007, config.light_length_m, 0.003));
     let boxes: Vec<_> = config
@@ -155,14 +117,12 @@ fn spawn_optics(
             )
         })
         .collect();
-    for face in 0..if base { 7 } else { FACE_COUNT as u32 } {
-        let mut root = commands.spawn((Transform::default(), Visibility::default()));
-        let armor = OutpostArmor { outpost: id, face };
-        if base {
-            root.insert(BaseArmor(armor));
-        } else {
-            root.insert(armor);
-        }
+    for face in 0..FACE_COUNT as u32 {
+        let mut root = commands.spawn((
+            OutpostArmor { outpost: id, face },
+            Transform::default(),
+            Visibility::default(),
+        ));
         root.with_children(|p| {
             for (mesh, position) in &boxes {
                 p.spawn((
@@ -183,23 +143,18 @@ fn spawn_optics(
                 Transform::from_xyz(0., 0., 0.00005),
             ));
             for side in [-1., 1.] {
-                let mut light_entity = p.spawn((
+                p.spawn((
                     Mesh3d(bar.clone()),
                     MeshMaterial3d(light.clone()),
                     Transform::from_xyz(side * config.light_span_m / 2., 0., 0.0015),
+                    OutpostArmorLight {
+                        outpost: id,
+                        face,
+                        lit: light.clone(),
+                        struck: struck.clone(),
+                        disabled: off.clone(),
+                    },
                 ));
-                let light = OutpostArmorLight {
-                    outpost: id,
-                    face,
-                    lit: light.clone(),
-                    struck: struck.clone(),
-                    disabled: off.clone(),
-                };
-                if base {
-                    light_entity.insert(BaseArmorLight(light));
-                } else {
-                    light_entity.insert(light);
-                }
             }
         });
     }

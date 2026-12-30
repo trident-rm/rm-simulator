@@ -72,15 +72,8 @@ fn main() -> anyhow::Result<()> {
     }
     app.add_plugins(gpu::GpuTimerPlugin);
     app.init_resource::<gpu::Capture>();
-    let graphics = case.graphics.resolved();
     app.add_plugins(rm_sim_render::cad::CadScenePlugin {
         instances: loaded.instances.clone(),
-        rendering: rm_sim_render::RenderingConfig {
-            profile: rm_sim_render::RenderingProfile::Field,
-            exposure_ev100: graphics.exposure_ev100,
-            emissive_strength: graphics.emissive_strength,
-            bloom_intensity: graphics.bloom_intensity,
-        },
     })
     .init_resource::<rm_sim_render::sync::SceneInput>()
     .init_resource::<scene::Target>()

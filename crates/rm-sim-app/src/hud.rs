@@ -303,7 +303,6 @@ pub struct MapDot(MapItem);
 #[derive(Clone, Copy, PartialEq)]
 enum MapItem {
     Robot(u32),
-    Rune(usize),
     Marker,
     Interaction(u64),
     Navigation(u32, usize),
@@ -1453,14 +1452,6 @@ pub fn update_map(
             ));
         }
     }
-    for (i, r) in session.snapshot.runes.iter().enumerate() {
-        items.push((
-            MapItem::Rune(i),
-            r.hub_pose.translation_m,
-            WHITE,
-            "R".into(),
-        ));
-    }
     for nav in &session.navigation {
         if !session
             .snapshot
@@ -1770,7 +1761,6 @@ mod tests {
         use rm_sim_server::protocol::{PlayerInfo, Robot, Role};
         let mut app = App::new();
         let mut session = crate::session::test_session(true);
-        session.snapshot.referee = None;
         session.roster = vec![PlayerInfo {
             client_id: session.client_id,
             name: "Pilot".into(),

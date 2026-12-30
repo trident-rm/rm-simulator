@@ -262,7 +262,7 @@ impl State {
     }
 }
 impl crate::Field {
-    /// Current 2027 authority, or `None` for a 2026 field/practice sandbox.
+    /// Current 2027 authority, or `None` for RMUL and bare fields.
     ///
     /// ```
     /// use rm_sim_world::{Field, FieldConfig};
@@ -295,9 +295,9 @@ impl crate::Field {
 
 impl crate::FieldSnapshot {
     /// Prescribed scenery positions at an explicit presentation field time.
-    /// 2027 motion uses its own running clock and never a 2026 referee record.
+    /// 2027 motion uses its own running clock rather than the field clock.
     pub fn mechanism_view(&self, time_ns: u64) -> crate::referee::MechanismState {
-        let mut state = crate::referee::mechanism_view(self.referee.as_ref(), time_ns);
+        let mut state = crate::referee::rest_mechanisms();
         if let Some(r) = self.rmuc_2027.as_ref() {
             let round_ns = r.game.elapsed_ns()
                 + if r.game.phase == match_rules::Phase::Running {
@@ -356,8 +356,6 @@ mod tests {
     fn field() -> Field {
         Field::new(&FieldConfig {
             rmuc_2027: Some(config()),
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap()
@@ -785,8 +783,6 @@ mod tests {
             .to_vec();
         let mut f = Field::new(&FieldConfig {
             rmuc_2027: Some(config),
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();
@@ -810,7 +806,6 @@ mod tests {
         f.step(8).unwrap();
         assert_eq!(f.rmuc_2027().unwrap().game.runes[0].groups, 1);
         let checkpoint = f.snapshot();
-        assert!(checkpoint.runes.is_empty() && checkpoint.referee.is_none());
         let mut restored = Field::restore(&checkpoint, &f.static_geometry_snapshot(), 0.).unwrap();
         f.step(512).unwrap();
         restored.step(512).unwrap();
@@ -893,8 +888,6 @@ mod tests {
         config.zones[0].point = Point::Base;
         let mut f = Field::new(&FieldConfig {
             rmuc_2027: Some(config),
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();

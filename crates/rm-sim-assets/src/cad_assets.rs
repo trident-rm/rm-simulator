@@ -45,7 +45,7 @@ pub fn default_rmul_assets(format: rm_sim_gameplay::rmul_2027::Format) -> PathBu
 }
 
 /// A 2027 package beside an executable installed in `bin`.
-/// No historical home-directory or 2026 package fallback is performed.
+/// Only this directory name is searched; there is no home-directory fallback.
 fn bundled_cad_assets(executable: &Path) -> Option<PathBuf> {
     let bin = executable.parent()?;
     if bin.file_name()? != "bin" {
@@ -55,13 +55,6 @@ fn bundled_cad_assets(executable: &Path) -> Option<PathBuf> {
     field.join("manifest.json").is_file().then_some(field)
 }
 
-/// Top of the playing floor in the CAD arena frame for packages whose
-/// manifest records no `floor_top_source_z_m`: the V2.0.0 extraction, whose
-/// slab is crowned and was measured at the small level pads near
-/// (±12.8, ±3.0) m (about 0.11 m higher than its centre line and 0.32 m
-/// higher than its side walls). Packages built by rm-map-tools from the
-/// V1.2.0 arena have a flat slab and record its top in the manifest.
-pub const FLOOR_TOP_CAD_M: f64 = -1.5304;
 /// Field centre along the CAD arena y axis; the x extent is already centred.
 pub const CENTER_CAD_Y_M: f64 = 1.624_343_6;
 
@@ -91,6 +84,9 @@ pub fn cad_point_to_flu(point: [f64; 3], floor_top_cad_m: f64) -> [f64; 3] {
     ]
 }
 
+/// The only package season this loader admits.
+const SUPPORTED_SEASON: &str = "2027";
+
 /// A parsed `manifest.json`. Schema version 1 and metres are required before
 /// any asset is read.
 #[derive(Deserialize)]
@@ -107,21 +103,16 @@ struct Manifest {
     schema_version: u32,
     /// Declared length unit; only `metres` is accepted.
     units: String,
-    /// Explicit season identity; absent means the legacy RMUC 2026 package.
+    /// Season identity; must be [`SUPPORTED_SEASON`]. Absence is rejected.
     #[serde(default)]
-    season: Option<rm_sim_gameplay::season::Season>,
+    season: Option<String>,
     /// Rest-pose packages supply geometry without reviewed rule/joint bindings.
     #[serde(default)]
     rest_pose_only: bool,
-    /// Top of the playing floor in the arena frame; absent in the V2.0.0
-    /// extraction, which uses [`FLOOR_TOP_CAD_M`].
+    /// Top of the playing floor in the arena frame; required in the arena
+    /// manifest (see [`floor_top`]).
     #[serde(default)]
     floor_top_source_z_m: Option<f64>,
-    /// Every collision node is a closed tessellation of one CAD solid that
-    /// matches the visual; absent in the V2.0.0 extraction, whose proxy
-    /// carries lattices, recesses and undersides the app must simplify.
-    #[serde(default)]
-    collision_solids: bool,
     /// Additional placed scenery, separate from the animated equipment.
     #[serde(default)]
     static_assets: Vec<String>,
@@ -314,8 +305,6 @@ pub struct CadAssets<B = crate::rmuc_2027::Bindings> {
     pub terrain_collision: Option<crate::terrain_collision::VerifiedTerrain>,
     /// Verified optional RMUC 2027 V1.0.0 source detector/motion bindings.
     pub rmuc_2027: Option<B>,
-    /// Season of the source CAD, independent of match engine availability.
-    pub season: rm_sim_gameplay::season::Season,
     /// Draw and collide with the complete CAD rest pose; do not fit old targets
     /// or animate old joints. UC requires native bindings for its referee;
     /// RMUL uses the independent static-field authority.
@@ -325,8 +314,6 @@ pub struct CadAssets<B = crate::rmuc_2027::Bindings> {
     pub root: PathBuf,
     /// Top of the playing floor in the CAD arena frame; height zero in FLU.
     pub floor_top_cad_m: f64,
-    /// Legacy package metadata; not permission to use an old collision proxy.
-    pub collision_solids: bool,
     /// Primary static support mesh, with no placements. RMUL retains the whole
     /// source field here; UC separates the slab and stationary scenery.
     pub floor: CadAsset,
@@ -406,14 +393,15 @@ impl<B> CadAssets<B> {
 /// frame) at height zero.
 ///
 /// ```
-/// use rm_sim_assets::cad_assets::{FLOOR_TOP_CAD_M, arena_pose, cad_point_to_flu};
+/// use rm_sim_assets::cad_assets::{arena_pose, cad_point_to_flu};
 /// use rm_sim_assets::math::gltf_point;
 ///
 /// // A CAD point under the arena root pose is the same as converting it.
-/// let arena = arena_pose(FLOOR_TOP_CAD_M);
+/// let floor_top_cad_m = -1.64;
+/// let arena = arena_pose(floor_top_cad_m);
 /// let point = [3.0, 1.0, -1.0];
 /// let world = gltf_point(&arena, point);
-/// let converted = cad_point_to_flu(point, FLOOR_TOP_CAD_M);
+/// let converted = cad_point_to_flu(point, floor_top_cad_m);
 /// assert!(world.iter().zip(converted).all(|(a, b)| (a - b).abs() < 1e-12));
 /// ```
 pub fn arena_pose(floor_top_cad_m: f64) -> Pose {
@@ -443,7 +431,8 @@ pub fn load_with_bindings<B>(
 ) -> anyhow::Result<CadAssets<B>> {
     let arena = read_manifest(&root.join("manifest.json"))?;
     let equipment = read_manifest(&root.join("equipment/manifest.json"))?;
-    let season = validate_identity(&arena, &equipment)?;
+    validate_identity(&arena, &equipment)?;
+    let floor_top_cad_m = floor_top(&arena)?;
 
     let arena_semantics = arena
         .articulation
@@ -457,7 +446,6 @@ pub fn load_with_bindings<B>(
         .map(|d| crate::semantics::load(&root.join("equipment"), d))
         .transpose()?
         .unwrap_or_default();
-    let floor_top_cad_m = arena.floor_top_source_z_m.unwrap_or(FLOOR_TOP_CAD_M);
     ensure!(
         arena.terrain_collision.is_some()
             == arena.assets.get("arena-static").is_some_and(
@@ -480,10 +468,6 @@ pub fn load_with_bindings<B>(
             )
         })
         .transpose()?;
-    ensure!(
-        (-3.0..=0.0).contains(&floor_top_cad_m),
-        "manifest floor_top_source_z_m {floor_top_cad_m} is outside the arena"
-    );
     let asset = |manifest: &Manifest, name: &str, prefix: &str, expected: usize| {
         let entry = manifest
             .assets
@@ -678,9 +662,8 @@ pub fn load_with_bindings<B>(
         .as_ref()
         .map(|binding| -> anyhow::Result<B> {
             ensure!(
-                season == rm_sim_gameplay::season::Season::Rm2027
-                    && binding.file == "rmuc2027-bindings.json",
-                "invalid 2027 binding path/season"
+                binding.file == "rmuc2027-bindings.json",
+                "invalid 2027 binding path"
             );
             let path = root.join(&binding.file);
             verify_sha256(&path, &binding.sha256)?;
@@ -691,12 +674,10 @@ pub fn load_with_bindings<B>(
         rmul_2027: arena.rmul2027_format,
         terrain_collision,
         rmuc_2027,
-        season,
         rest_pose_only: arena.rest_pose_only,
         static_assets,
         root: root.to_path_buf(),
         floor_top_cad_m,
-        collision_solids: arena.collision_solids,
         floor: asset(&arena, "floor", "", 0)?,
         arena_static: asset(&arena, "arena-static", "", 0)?,
         rune: asset(
@@ -763,10 +744,27 @@ fn parse_manifest(bytes: &[u8], name: &str) -> anyhow::Result<Manifest> {
     Ok(manifest)
 }
 
-fn validate_identity(
-    arena: &Manifest,
-    equipment: &Manifest,
-) -> anyhow::Result<rm_sim_gameplay::season::Season> {
+/// Required playing-floor height of an arena manifest, in source metres.
+fn floor_top(arena: &Manifest) -> anyhow::Result<f64> {
+    let floor = arena
+        .floor_top_source_z_m
+        .context("manifest lacks floor_top_source_z_m")?;
+    ensure!(
+        (-3.0..=0.0).contains(&floor),
+        "manifest floor_top_source_z_m {floor} is outside the arena"
+    );
+    Ok(floor)
+}
+
+/// Admit only matching, explicitly identified packages of the supported season.
+fn validate_identity(arena: &Manifest, equipment: &Manifest) -> anyhow::Result<()> {
+    for (name, manifest) in [("field", arena), ("equipment", equipment)] {
+        ensure!(
+            manifest.season.as_deref() == Some(SUPPORTED_SEASON),
+            "unsupported {name} package season {:?}; expected {SUPPORTED_SEASON:?}",
+            manifest.season.as_deref().unwrap_or("missing")
+        );
+    }
     ensure!(
         arena.rmul2027_format == equipment.rmul2027_format,
         "field and equipment RMUL identities differ"
@@ -782,31 +780,16 @@ fn validate_identity(
         };
         ensure!(
             arena.source_sha256.as_deref() == Some(expected)
-                && arena.season == Some(rm_sim_gameplay::season::Season::Rm2027)
                 && equipment.source_sha256.as_deref() == Some(expected)
                 && arena.rmuc2027_bindings.is_none(),
             "RMUL source identity mismatch"
         );
     }
-    let season = arena
-        .season
-        .unwrap_or(rm_sim_gameplay::season::Season::Rm2026);
     ensure!(
-        season
-            == equipment
-                .season
-                .unwrap_or(rm_sim_gameplay::season::Season::Rm2026)
-            && arena.rest_pose_only == equipment.rest_pose_only,
-        "field and equipment season/rest-pose modes differ"
+        arena.rest_pose_only && equipment.rest_pose_only,
+        "field and equipment manifests must both declare rest_pose_only"
     );
-    if season == rm_sim_gameplay::season::Season::Rm2027 {
-        ensure!(
-            arena.rest_pose_only,
-            "RM2027 CAD currently requires rest_pose_only; match bindings are unavailable"
-        );
-    }
-
-    Ok(season)
+    Ok(())
 }
 
 /// Check a file against the checksum its manifest records. The file is read
@@ -854,6 +837,9 @@ mod tests {
     use super::*;
     use crate::math::gltf_point;
 
+    /// An arbitrary source floor height for conversion tests.
+    const FLOOR_TOP_CAD_M: f64 = -1.5304;
+
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-3)
     }
@@ -862,7 +848,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rm-bundled-assets-{}", std::process::id()));
         std::fs::create_dir_all(root.join("field")).unwrap();
         std::fs::write(root.join("field/manifest.json"), "{}").unwrap();
-        // An installed 2026 package must never silently become the live field.
+        // Only the named runtime directory is discovered.
         assert_eq!(bundled_cad_assets(&root.join("bin/rm-simulator")), None);
         std::fs::create_dir_all(root.join("field-2027")).unwrap();
         std::fs::write(root.join("field-2027/manifest.json"), "{}").unwrap();
@@ -889,8 +875,8 @@ mod tests {
             cad_point_to_flu(point, FLOOR_TOP_CAD_M),
             gltf_point(&arena, point)
         ));
-        // A flat V1.2.0 slab records its own top; the same CAD point then sits
-        // higher in FLU by the difference.
+        // With another recorded floor top the same CAD point sits higher in FLU
+        // by the difference.
         let flat = -1.641_344;
         assert!(close(
             cad_point_to_flu(point, flat),
@@ -1086,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn additional_scenery_is_verified_and_legacy_packages_still_load() {
+    fn additional_scenery_identity_and_bindings_are_verified() {
         let dir = std::env::temp_dir().join(format!("rm-static-assets-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("equipment")).unwrap();
         std::fs::write(dir.join("a.glb"), b"hello").unwrap();
@@ -1102,7 +1088,9 @@ mod tests {
                 }); count]
             })
         };
-        let mut manifest = serde_json::json!({"schema_version": 1, "units": "metres", "assets": {
+        let mut manifest = serde_json::json!({"schema_version": 1, "units": "metres",
+            "season": "2027", "rest_pose_only": true, "floor_top_source_z_m": FLOOR_TOP_CAD_M,
+            "assets": {
             "floor": entry(0), "arena-static": entry(0), "rune": entry(1), "outpost": entry(2),
             "base": entry(2), "tech-core": entry(2), "centre-platform": entry(1)
         }});
@@ -1147,17 +1135,34 @@ mod tests {
             save(&manifest);
             assert!(load(&dir).is_err());
         }
-        // A 2027 runtime package must agree across manifests, be explicitly
-        // rest-pose-only and must never inherit 2026 rules.
+        // Both manifests must name the supported season explicitly.
         manifest["static_assets"] = serde_json::json!([]);
-        manifest["season"] = serde_json::json!("2027");
-        manifest["rest_pose_only"] = serde_json::json!(true);
-        save(&manifest);
-        assert!(load(&dir).is_err()); // Equipment still identifies the legacy season.
-        std::fs::write(dir.join("equipment/manifest.json"), manifest.to_string()).unwrap();
-        let cad = load(&dir).unwrap();
-        assert_eq!(cad.season, rm_sim_gameplay::season::Season::Rm2027);
-        assert!(cad.rest_pose_only);
+        let valid = manifest.clone();
+        for season in [Some("2026"), Some("2028"), None] {
+            let mut wrong = valid.clone();
+            match season {
+                Some(season) => wrong["season"] = season.into(),
+                None => drop(wrong.as_object_mut().unwrap().remove("season")),
+            }
+            for (arena, equipment) in [(&wrong, &valid), (&valid, &wrong), (&wrong, &wrong)] {
+                save(arena);
+                std::fs::write(dir.join("equipment/manifest.json"), equipment.to_string()).unwrap();
+                let error = load(&dir).unwrap_err().to_string();
+                assert!(error.contains("package season"), "{error}");
+            }
+        }
+        // The floor height has no default.
+        std::fs::write(dir.join("equipment/manifest.json"), valid.to_string()).unwrap();
+        let mut wrong = valid.clone();
+        wrong
+            .as_object_mut()
+            .unwrap()
+            .remove("floor_top_source_z_m");
+        save(&wrong);
+        let error = load(&dir).unwrap_err().to_string();
+        assert!(error.contains("floor_top_source_z_m"), "{error}");
+        save(&valid);
+        assert!(load(&dir).unwrap().rest_pose_only);
         manifest["rest_pose_only"] = serde_json::json!(false);
         save(&manifest);
         std::fs::write(dir.join("equipment/manifest.json"), manifest.to_string()).unwrap();
@@ -1223,17 +1228,16 @@ mod tests {
             r#"{"schema_version":1,"units":"metres","assets":{}}"#,
         )
         .unwrap();
-        let parsed = read_manifest(&manifest).unwrap();
-        assert_eq!(parsed.floor_top_source_z_m, None);
-        assert!(!parsed.collision_solids);
+        assert!(floor_top(&read_manifest(&manifest).unwrap()).is_err());
         std::fs::write(
             &manifest,
-            r#"{"schema_version":1,"units":"metres","floor_top_source_z_m":-1.641344,"collision_solids":true,"assets":{}}"#,
+            r#"{"schema_version":1,"units":"metres","floor_top_source_z_m":-1.641344,"assets":{}}"#,
         )
         .unwrap();
-        let parsed = read_manifest(&manifest).unwrap();
-        assert_eq!(parsed.floor_top_source_z_m, Some(-1.641_344));
-        assert!(parsed.collision_solids);
+        assert_eq!(
+            floor_top(&read_manifest(&manifest).unwrap()).unwrap(),
+            -1.641_344
+        );
         assert!(load(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

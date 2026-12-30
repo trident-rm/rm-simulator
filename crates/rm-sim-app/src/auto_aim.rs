@@ -17,9 +17,6 @@ use bevy::{
 };
 use rm_sim_world::{Caliber, ChassisSnapshot, Pose, Shot, StaticGeometry};
 
-#[cfg(test)]
-use rm_sim_world::{OutpostSnapshot, RuneSnapshot};
-
 // Assist tuning, not competition rules. Bound all prediction and acquisition work.
 const MAX_RANGE_M: f64 = 40.;
 const MAX_FLIGHT_S: f64 = 2.5;
@@ -203,8 +200,6 @@ fn rune_fire_allowed(previous: Option<RuneShot>, target: &Target<'_>, now_ns: u6
 
 fn rune_observation(target: &Target<'_>) -> Option<(u64, u32, [bool; 5])> {
     match target.motion {
-        #[cfg(test)]
-        Motion::Rune(r, _) => Some((r.state_since_ns, r.completed_groups, r.active_blades)),
         Motion::NativeRune(state, index, _) => {
             let r = &state.game.runes[index];
             Some((r.state_since_ns, u32::from(r.groups), r.targets))
@@ -217,10 +212,6 @@ fn rune_observation(target: &Target<'_>) -> Option<(u64, u32, [bool; 5])> {
 enum Motion<'a> {
     Structure(&'a rm_sim_world::rmuc_2027::State, usize, bool, u64),
     Robot(&'a ChassisSnapshot, f64),
-    #[cfg(test)]
-    Outpost(&'a OutpostSnapshot, f64),
-    #[cfg(test)]
-    Rune(&'a RuneSnapshot, u64),
     NativeRune(&'a rm_sim_world::rmuc_2027::State, usize, u64),
 }
 struct Target<'a> {
@@ -257,35 +248,15 @@ impl Target<'_> {
                     rotation_wxyz: wxyz(rotation * dquat(local.rotation_wxyz)),
                 }
             }
-            #[cfg(test)]
-            Motion::Outpost(outpost, age) => {
-                let mut predicted = outpost.clone();
-                predicted.angle_rad += outpost.speed_rad_s * (age + future_s);
-                predicted.rebuild_armors();
-                predicted.armors[face].pose
-            }
             Motion::NativeRune(state, index, now_ns) => state.rune_pose_at(
                 rm_sim_world::Team::BOTH[index],
                 state.config.runes[index].targets[face],
                 now_ns.saturating_add((future_s.max(0.) * 1e9) as u64),
             ),
-            #[cfg(test)]
-            Motion::Rune(rune, now_ns) => {
-                let then = now_ns.saturating_add((future_s.max(0.) * 1e9) as u64);
-                rm_sim_world::rune::scoring_pose(
-                    rm_sim_world::rune::target_poses(
-                        rune.hub_pose,
-                        rune.target_radius_m,
-                        rune.presentation_angle_rad(then),
-                    )[face],
-                )
-            }
         }
     }
     fn half_size(&self) -> DVec2 {
         match self.motion {
-            #[cfg(test)]
-            Motion::Rune(..) => DVec2::splat(rm_sim_world::rune::EFFECTIVE_TARGET_RADIUS_M * 0.65),
             Motion::NativeRune(..) => {
                 DVec2::splat(rm_sim_world::rune::EFFECTIVE_TARGET_RADIUS_M * 0.65)
             }
@@ -1188,8 +1159,6 @@ mod tests {
             let solution = choose_solution(&target, pivot, shot, 0.).unwrap();
             let rotation = rotation(solution);
             let mut field = Field::new(&FieldConfig {
-                runes: vec![],
-                outposts: vec![],
                 floor_height_m: -10.,
                 ..default()
             })
@@ -1223,12 +1192,46 @@ mod tests {
             );
         }
     }
+    /// Running-round time past the rotor's five-second spin-up.
+    const FULL_SPEED_NS: u64 = 10_000_000_000;
+
+    /// One rune face with its first blade up, scored from the side facing -x.
+    fn rune_geometry(hub: Pose) -> rm_sim_world::rmuc_2027::RuneGeometry {
+        rm_sim_world::rmuc_2027::RuneGeometry {
+            pivot_m: hub.translation_m,
+            axis: [1., 0., 0.],
+            targets: rm_sim_world::rune::target_poses(hub, 0.7, 0.)
+                .map(rm_sim_world::rune::scoring_pose),
+        }
+    }
+
+    /// A native match with an Outpost at x = 7 m and Rune faces at 8 m.
+    fn native_state() -> rm_sim_world::rmuc_2027::State {
+        use rm_sim_world::outpost;
+        let mut config = rm_sim_server::workload::field_config().rmuc_2027.unwrap();
+        let origin = Pose::at([7., 0., 0.]);
+        let armors = outpost::armor_poses_at(origin, outpost::PIVOT_CAD_M, 0.);
+        let tower = &mut config.outposts[0];
+        tower.pivot_m = std::array::from_fn(|axis| {
+            armors.iter().map(|a| a.translation_m[axis]).sum::<f64>() / 3.
+        });
+        tower.axis = [0., 0., 1.];
+        for (detector, pose) in tower.detectors.iter_mut().zip(armors) {
+            detector.pose = pose;
+        }
+        config.runes = vec![rune_geometry(Pose::at([8., 0., 1.8])); 2];
+        rm_sim_world::rmuc_2027::State {
+            config,
+            game: rm_sim_world::rmuc_2027::match_rules::Match::new(1),
+        }
+    }
+
     #[test]
     fn outpost_and_active_rune_have_intercept_solutions() {
-        let outpost = crate::test_fixtures::outpost(Pose::at([7., 0., 0.]));
+        let state = native_state();
         let target = Target {
             id: TargetId::Outpost(0),
-            motion: Motion::Outpost(&outpost, 0.),
+            motion: Motion::Structure(&state, 0, false, FULL_SPEED_NS),
             faces: (0..3).collect(),
         };
         let pivot = DVec3::new(0., 0., 1.);
@@ -1242,11 +1245,10 @@ mod tests {
             shot,
             None
         ));
-        let snapshot = crate::test_fixtures::rune(Pose::at([8., 0., 1.8]));
         let target = Target {
             id: TargetId::Rune(0),
-            motion: Motion::Rune(&snapshot, 0),
-            faces: vec![snapshot.active_blade.unwrap() as usize],
+            motion: Motion::NativeRune(&state, 0, 0),
+            faces: vec![0],
         };
         let solution = choose_solution(&target, pivot, shot, 0.).unwrap();
         assert!(fire_gate(
@@ -1263,14 +1265,7 @@ mod tests {
         let mut session = crate::session::test_session(false);
         let mut config = rm_sim_server::workload::field_config().rmuc_2027.unwrap();
         config.runes = [0., std::f64::consts::PI]
-            .map(|yaw| {
-                let r = crate::test_fixtures::rune(Pose::yawed([0., 0., 1.8], yaw));
-                rm_sim_world::rmuc_2027::RuneGeometry {
-                    pivot_m: [0., 0., 1.8],
-                    axis: [1., 0., 0.],
-                    targets: r.target_poses.map(rm_sim_world::rune::scoring_pose),
-                }
-            })
+            .map(|yaw| rune_geometry(Pose::yawed([0., 0., 1.8], yaw)))
             .to_vec();
         let mut game = rm_sim_world::rmuc_2027::match_rules::Match::new(1);
         game.start(1);
@@ -1324,13 +1319,15 @@ mod tests {
     }
     #[test]
     fn rune_fire_waits_for_confirmation_and_button_release_does_not_bypass_it() {
-        let mut rune = crate::test_fixtures::rune(Pose::at([6., 0., 1.6]));
+        let mut native = native_state();
+        let rune = &mut native.game.runes[0];
+        rune.targets = [true, false, false, false, false];
         let mut state = AutoAim {
             proposed_rune: Some(RuneShot {
                 rune: 0,
                 blade: 0,
                 epoch_ns: rune.state_since_ns,
-                group: rune.completed_groups,
+                group: u32::from(rune.groups),
                 fired_ns: 0,
                 flight_ns: 300_000_000,
             }),
@@ -1340,7 +1337,7 @@ mod tests {
         state.clear_intent();
         let target = Target {
             id: TargetId::Rune(0),
-            motion: Motion::Rune(&rune, 0),
+            motion: Motion::NativeRune(&native, 0, 0),
             faces: vec![0],
         };
         assert!(!rune_fire_allowed(state.last_rune, &target, 499_000_000));
@@ -1350,11 +1347,10 @@ mod tests {
             &target,
             RUNE_MISS_RETRY_NS
         ));
-        rune.active_blades[0] = false;
-        rune.active_blades[1] = true;
+        native.game.runes[0].targets = [false, true, false, false, false];
         let target = Target {
             id: TargetId::Rune(0),
-            motion: Motion::Rune(&rune, 0),
+            motion: Motion::NativeRune(&native, 0, 0),
             faces: vec![1],
         };
         assert!(!rune_fire_allowed(state.last_rune, &target, 499_000_000));
@@ -1491,15 +1487,13 @@ mod tests {
         let mut next_shot = 0;
         let mut aligned = 0;
         let started = std::time::Instant::now();
+        let state = native_state();
         for _ in 0..500 {
-            let mut outpost = crate::test_fixtures::outpost(Pose::at([7., 0., 0.]));
-            outpost.angle_rad = field.time_ns() as f64 * 1e-9 * outpost.speed_rad_s;
-            outpost.rebuild_armors();
             let snapshot = field.snapshot();
             let own = &snapshot.chassis[0];
             let target = Target {
                 id: TargetId::Outpost(0),
-                motion: Motion::Outpost(&outpost, 0.),
+                motion: Motion::Structure(&state, 0, false, FULL_SPEED_NS + field.time_ns()),
                 faces: (0..3).collect(),
             };
             let pivot = DVec3::from_array(own.turret.translation_m);
@@ -1572,8 +1566,6 @@ mod tests {
     #[test]
     fn shared_bindings_release_and_menus_clear_the_trigger() {
         let mut session = crate::session::test_session(false);
-        session.snapshot.runes.clear();
-        session.snapshot.outposts.clear();
         let mut enemy = robot();
         enemy.id = 42;
         enemy.pose.translation_m = [5., 3., session.own_chassis().unwrap().pose.translation_m[2]];

@@ -2,25 +2,15 @@
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Observer and continuation records, independent of live field coordination.
 use crate::{
-    ArmorHit, ArmorTarget, BaseSnapshot, ChassisSnapshot, OutpostSnapshot, Pose,
-    ProjectileSnapshot, RefereeSnapshot, RuneSnapshot, StepDuration, assembly, energy_unit,
-    gameplay, projectile, rmuc_2027,
+    ArmorHit, ArmorTarget, ChassisSnapshot, ProjectileSnapshot, StepDuration, assembly,
+    energy_unit, gameplay, projectile, rmuc_2027,
 };
-use crate::{Field, FieldError, StaticGeometry, TargetFrames, WorldPhysics, base, referee};
+use crate::{Field, FieldError, StaticGeometry, TargetFrames, WorldPhysics, referee};
 use serde::{Deserialize, Serialize};
 
-/// One armor module pose on a rotating mechanism, keyed by face index.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ArmorSnapshot {
-    /// Face index in the mechanism's own order.
-    pub id: u32,
-    /// Face centre in world FLU metres; +x is the outward scoring normal.
-    pub pose: Pose,
-}
-
-/// The rules' own bookkeeping, beyond what an observer needs: rune activation
-/// progress and its seeded stream, outpost rotor stops, the referee's schedule
-/// and configuration, and the physics identity counters. [`crate::Field::restore`]
+/// The rules' own bookkeeping, beyond what an observer needs: the complete
+/// native match authority, manipulation state, detection intervals and the
+/// physics identity counters. [`crate::Field::restore`]
 /// needs it; a snapshot that lost it can still be drawn.
 ///
 /// What it deliberately cannot carry is solver state. Rapier's contact
@@ -67,16 +57,10 @@ pub struct FieldSnapshot {
     pub rmuc_2027: Option<rmuc_2027::State>,
     /// Complete distinct RMUL 2027 authority; never combined with RMUC.
     pub rmul_2027: Option<gameplay::rmul_2027::Match>,
-    /// Every base's fitted geometry, HP and shield.
-    pub bases: Vec<BaseSnapshot>,
     /// Ticks elapsed since the field was built.
     pub tick: u64,
     /// `tick` times the restore's step duration, the field clock in nanoseconds.
     pub time_ns: u64,
-    /// One frame per rune, in referee index order.
-    pub runes: Vec<RuneSnapshot>,
-    /// One frame per outpost, in referee index order.
-    pub outposts: Vec<OutpostSnapshot>,
     /// Balls still in flight at this tick.
     pub projectiles: Vec<ProjectileSnapshot>,
     /// Every chassis on the field, in id order.
@@ -87,16 +71,14 @@ pub struct FieldSnapshot {
     pub shots_fired: u64,
     /// Contacts that passed every detection condition, rejected ones excluded.
     pub hits_detected: u64,
-    /// The match state, when the field has a referee.
-    pub referee: Option<RefereeSnapshot>,
     /// Hidden rule state, for [`crate::Field::restore`]. Present on every snapshot a
     /// field takes; a decoder that drops it gives up restoring, not drawing.
     pub restore: Option<FieldRestore>,
 }
 
 impl Field {
-    /// A frame of everything an observer needs at the current tick: bases,
-    /// runes, outposts, projectiles, chassis, recent hits and the referee.
+    /// A frame of everything an observer needs at the current tick:
+    /// the match authority, projectiles, chassis and recent hits.
     /// Taking one never advances the clock, and it always carries the hidden
     /// rule state a `restore` needs.
     ///
@@ -108,7 +90,7 @@ impl Field {
     /// let snapshot = field.snapshot();
     /// assert_eq!(snapshot.tick, 250);
     /// assert_eq!(snapshot.time_ns, 250 * tick_ns());
-    /// assert!(snapshot.runes.is_empty());
+    /// assert!(snapshot.rmuc_2027.is_none());
     /// assert!(snapshot.restore.is_some());
     /// ```
     pub fn snapshot(&self) -> FieldSnapshot {
@@ -116,17 +98,13 @@ impl Field {
         FieldSnapshot {
             rmuc_2027: self.authority.rmuc().cloned(),
             rmul_2027: self.authority.rmul().cloned(),
-            bases: Vec::new(),
             tick: self.tick,
             time_ns,
-            runes: Vec::new(),
-            outposts: Vec::new(),
             projectiles: self.physics.snapshot(),
             chassis: self.physics.chassis_snapshots(),
             hits: self.hits.clone(),
             shots_fired: self.physics.launched(),
             hits_detected: self.hits_detected,
-            referee: None,
             restore: Some(FieldRestore {
                 step_duration: self.step_duration(),
                 assemblies: self.assemblies.clone(),
@@ -154,7 +132,7 @@ impl Field {
     /// snapshot's own tick. Stepping the result applies the same rules as the
     /// original: this is one field, not a reduced presentation world.
     ///
-    /// What is restored: every rune, outpost and the referee exactly (from
+    /// What is restored: the native match authority exactly (from
     /// [`FieldRestore`]); every chassis with its pose, velocities, held aim,
     /// command, defeat and wheel spin; every projectile with its identity,
     /// age, position, velocity and spin; the armor detection intervals, the
@@ -179,7 +157,7 @@ impl Field {
     /// // The restored field keeps stepping under the same rules as the original.
     /// field.step(10).unwrap();
     /// restored.step(10).unwrap();
-    /// assert_eq!(restored.snapshot().runes, field.snapshot().runes);
+    /// assert_eq!(restored.snapshot(), field.snapshot());
     /// ```
     pub fn restore(
         snapshot: &FieldSnapshot,
@@ -187,27 +165,11 @@ impl Field {
         floor_height_m: f64,
     ) -> Result<Self, FieldError> {
         // The explicit native authority chooses restore admission; never infer
-        // a season from a team, HP value or CAD position.
-        if snapshot.referee.is_some()
-            || !snapshot.runes.is_empty()
-            || !snapshot.outposts.is_empty()
-            || !snapshot.bases.is_empty()
-        {
-            return Err(FieldError::Restore(
-                "2026 runtime/checkpoints removed; use rm2026-final",
-            ));
-        }
+        // a competition from a team, HP value or CAD position.
         let incoming_2027 = snapshot.restore.as_ref().and_then(|r| r.rmuc_2027.as_ref());
         if let Some(state) = incoming_2027 {
             state.config.validate().map_err(FieldError::Restore)?;
             state.game.validate().map_err(FieldError::Restore)?;
-            if !snapshot.bases.is_empty()
-                || !snapshot.outposts.is_empty()
-                || !snapshot.runes.is_empty()
-                || snapshot.referee.is_some()
-            {
-                return Err(FieldError::Restore("mixed season checkpoint"));
-            }
         }
         let incoming_ul = snapshot.restore.as_ref().and_then(|r| r.rmul_2027.as_ref());
         if incoming_ul.is_some() && incoming_2027.is_some() {
@@ -282,12 +244,6 @@ impl Field {
         }
         if snapshot.tick.checked_mul(rules.step_duration.as_ns()) != Some(snapshot.time_ns) {
             return Err(FieldError::Restore("the snapshot tick and time disagree"));
-        }
-        for base in &snapshot.bases {
-            base.config.validate().map_err(FieldError::Restore)?;
-            if base.hp > base::INITIAL_HP || base.shield_hp > base::INITIAL_HP {
-                return Err(FieldError::Restore("base HP or shield out of range"));
-            }
         }
         let time_ns = snapshot.time_ns;
         let mut faces = Vec::new();

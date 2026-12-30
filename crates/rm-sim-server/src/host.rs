@@ -1924,8 +1924,6 @@ mod tests {
         };
         let field = Field::new(&FieldConfig {
             rmuc_2027: Some(native),
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();

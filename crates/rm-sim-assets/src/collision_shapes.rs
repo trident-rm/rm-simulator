@@ -719,7 +719,7 @@ mod tests {
                 "placements_in_source_arena_frame":vec![json!({"translation_m":[0,0,0],"rotation_xyzw":[0,0,0,1]});count]
             })
         };
-        let mut arena = json!({"schema_version":1,"units":"metres","season":"2027","rest_pose_only":true,
+        let mut arena = json!({"schema_version":1,"units":"metres","season":"2027","rest_pose_only":true,"floor_top_source_z_m":0.,
             "assets":{"floor":entry(0),"arena-static":entry(0),"rune":entry(1),"outpost":entry(2)}});
         let equipment = json!({"schema_version":1,"units":"metres","season":"2027","rest_pose_only":true,
             "assets":{"base":entry(2),"tech-core":entry(2)}});

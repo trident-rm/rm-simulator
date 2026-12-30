@@ -1144,7 +1144,6 @@ mod tests {
             "--staging",
             "--start-paused",
             "--no-field-collision",
-            "--no-rune",
             "--no-referee",
         ])
         .unwrap();

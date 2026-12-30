@@ -891,7 +891,6 @@ mod tests {
                 &simulation,
             )
         };
-        assert_eq!(post(serde_json::json!({"SetPolicy":{"enforce_allowance":true,"exchange_requires_zone":false}})).status, 400);
         assert_eq!(post(serde_json::json!("StartMatch")).status, 200);
         simulation.apply(&Command::Step { ticks: 6000 }).unwrap();
         let game = || simulation.state().unwrap().field.rmuc_2027.unwrap().game;
@@ -926,18 +925,8 @@ mod tests {
             200
         );
         assert_eq!(
-            post(serde_json::json!({"SetRuneOpportunities":{"team":"Red","opportunities":3}}))
-                .status,
-            400
-        );
-        assert_eq!(post(serde_json::json!({"SetRuneBuff":{"team":"Red","defense_pct":100,"attack_pct":100,"cooling_multiplier":1,"duration_ns":1000000000_u64}})).status, 400);
-        assert_eq!(
             post(serde_json::json!({"SetBaseOpen":{"team":"Red","open":true}})).status,
             200
-        );
-        assert_eq!(
-            post(serde_json::json!({"SetDartDoorOpen":{"team":"Blue","open":false}})).status,
-            400
         );
         assert_eq!(
             post(serde_json::json!({"SetBaseOpen":{"team":"Green","open":true}})).status,
@@ -958,7 +947,10 @@ mod tests {
         assert_eq!(game["outpost_hp"][0], 750);
         assert_eq!(game["base_open"], serde_json::json!([true, false]));
         let before = simulation.state().unwrap();
-        assert_eq!(post(serde_json::json!({"SetRuneBuff":{"team":"Red","defense_pct":101,"attack_pct":100,"cooling_multiplier":1,"duration_ns":1000000000_u64}})).status, 400);
+        assert_eq!(
+            post(serde_json::json!({"SetOutpostHp":{"outpost":0,"hp":1001}})).status,
+            400
+        );
         assert_eq!(simulation.state().unwrap(), before);
     }
     #[test]

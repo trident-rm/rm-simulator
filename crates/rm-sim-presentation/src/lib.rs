@@ -9,27 +9,14 @@ use rm_sim_render::{
     armor::ArmorPattern,
     chassis::ArmorOptics,
     sync::{
-        ArmorAppearance, ChassisAppearance, OutpostAppearance, ProjectileAppearance,
-        RuneAppearance, SceneState, SourceTime, WheelAppearance,
+        ArmorAppearance, ChassisAppearance, OutpostAppearance, RuneAppearance, SceneState,
+        SourceTime, WheelAppearance,
     },
 };
 use rm_sim_world::{
-    ArmorHit, ArmorTarget, ChassisSnapshot, FieldSnapshot, Pose, RuneKind, RuneState,
-    SMALL_ARMOR_HOUSING_HALF_M, Team, outpost as outpost_rules,
+    ArmorHit, ArmorTarget, ChassisSnapshot, FieldSnapshot, Pose, SMALL_ARMOR_HOUSING_HALF_M, Team,
+    outpost as outpost_rules,
 };
-use std::collections::HashMap;
-/// Visual settings for the world-to-scene adaptation.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FlashSettings {
-    /// How long a detected armor hit stays lit, in ns. An app setting: the
-    /// rulebook gives no flash duration.
-    pub hit_flash_ns: u64,
-    /// Blink rate of a newly activated rune, in Hz. The rulebook fixes only
-    /// that the arms light up, so the rate is an app setting.
-    pub rune_flash_hz: f64,
-    /// Number of blinks a newly activated rune shows. An app setting.
-    pub rune_flashes: u32,
-}
 /// Caller-owned robot identity used only to choose its visual model and armor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Robot {
@@ -345,19 +332,6 @@ pub fn flashing(snapshot: &FieldSnapshot, hit_flash_ns: u64) -> impl Iterator<It
     })
 }
 
-/// Blink an activated rune: `flashes` on/off cycles at `flash_hz`, then lit.
-/// A zero rate never blinks; a zero count blinks until the state changes.
-fn rune_lit(since_ns: u64, now_ns: u64, flash_hz: f64, flashes: u32) -> bool {
-    if flash_hz <= 0.0 {
-        return true;
-    }
-    let phase = now_ns.saturating_sub(since_ns) as f64 * 1e-9 * flash_hz;
-    if flashes > 0 && phase >= f64::from(flashes) {
-        return true;
-    }
-    phase.fract() < 0.5
-}
-
 fn team_color(team: Team) -> TeamColor {
     match team {
         Team::Red => TeamColor::Red,
@@ -365,170 +339,30 @@ fn team_color(team: Team) -> TeamColor {
     }
 }
 
-#[cfg(test)]
-fn scene_state(snapshot: &FieldSnapshot, flash: FlashSettings) -> SceneState {
-    scene_state_at(snapshot, flash, snapshot.time_ns)
-}
-
-#[cfg(test)]
-fn scene_state_at(
-    snapshot: &FieldSnapshot,
-    flash: FlashSettings,
-    presentation_ns: u64,
-) -> SceneState {
-    let hits: Vec<_> = flashing(snapshot, flash.hit_flash_ns).collect();
-    scene_state_with_hits(snapshot, flash, presentation_ns, &hits)
-}
-
-/// Build rule appearances and snapshot projectiles at caller-supplied time.
-/// Chassis selection is left to the caller; use [`chassis_appearance`].
-pub fn scene_state_with_hits(
-    snapshot: &FieldSnapshot,
-    flash: FlashSettings,
-    presentation_ns: u64,
-    hits: &[&ArmorHit],
-) -> SceneState {
-    let mut scene = SceneState::default();
-    scene_state_into(snapshot, flash, presentation_ns, hits, &mut scene);
-    scene.projectiles.extend(
-        snapshot
-            .projectiles
-            .iter()
-            .map(|projectile| ProjectileAppearance {
-                position_m: projectile.position_m,
-                radius_m: (projectile.caliber.diameter_m() / 2.0) as f32,
-            }),
-    );
-    scene
-}
-
-/// Update rule appearances, retaining output vector capacities.
-/// Leaves projectiles and chassis untouched so the caller can fill its selected
-/// predicted/interpolated appearances directly, without discarded intermediates.
+/// Reset rule appearances to the snapshot's source time and scenery at rest,
+/// retaining output vector capacities. [`native_scene_into`] then applies the
+/// match. Leaves projectiles and chassis untouched so the caller can fill its
+/// selected predicted/interpolated appearances directly.
 ///
 /// ```
-/// use rm_sim_presentation::{FlashSettings, scene_state_into};
+/// use rm_sim_presentation::scene_state_into;
 /// use rm_sim_render::sync::SceneState;
 /// # let snapshot = rm_sim_world::Field::new(&Default::default()).unwrap().snapshot();
 /// let mut scene = SceneState::default();
-/// let flash = FlashSettings { hit_flash_ns: 50_000_000, rune_flash_hz: 0., rune_flashes: 3 };
-/// scene_state_into(&snapshot, flash, snapshot.time_ns, &[], &mut scene);
+/// scene_state_into(&snapshot, &mut scene);
 /// assert_eq!(scene.source.time_ns, snapshot.time_ns);
 /// ```
-pub fn scene_state_into(
-    snapshot: &FieldSnapshot,
-    flash: FlashSettings,
-    presentation_ns: u64,
-    hits: &[&ArmorHit],
-    scene: &mut SceneState,
-) {
-    let mut rune_flash: HashMap<u32, [bool; 5]> = HashMap::new();
-    let mut outpost_flash: HashMap<u32, [bool; rm_sim_render::outpost::FACE_COUNT]> =
-        HashMap::new();
-    for hit in hits {
-        match hit.target {
-            ArmorTarget::Rune { rune, blade } => {
-                if let Some(flag) = rune_flash.entry(rune).or_default().get_mut(blade as usize) {
-                    *flag = true;
-                }
-            }
-            ArmorTarget::Outpost { outpost, face } => {
-                if let Some(flag) = outpost_flash
-                    .entry(outpost)
-                    .or_default()
-                    .get_mut(face as usize)
-                {
-                    *flag = true;
-                }
-            }
-            // Chassis flashes are gathered with the chassis in `publish_scene`.
-            ArmorTarget::Chassis { .. } | ArmorTarget::Base { .. } => {}
-        }
-    }
-    let dart_position = rm_sim_world::referee::DART_TARGET_REST;
-    scene.bases.clear();
-    scene
-        .bases
-        .extend(snapshot.bases.iter().enumerate().map(|(index, base)| {
-            rm_sim_render::sync::BaseAppearance {
-                disabled: base.hp == 0,
-                plates: std::array::from_fn(|plate| pose_flu(base.pose(plate, dart_position))),
-                hit_flash: std::array::from_fn(|plate| {
-                    hits.iter().any(|hit| {
-                        hit.target
-                            == ArmorTarget::Base {
-                                base: index as u32,
-                                plate: plate as u32,
-                            }
-                    })
-                }),
-            }
-        }));
-    scene.dart_target_fraction = dart_position as f32;
-    scene.base_open_fraction = [0.; 2];
-    scene.dart_door_open = [true; 2];
+pub fn scene_state_into(snapshot: &FieldSnapshot, scene: &mut SceneState) {
+    let rest = rm_sim_world::referee::rest_mechanisms();
+    scene.dart_target_fraction = rest.dart_target_fraction as f32;
+    scene.base_open_fraction = rest.base_open_fraction.map(|v| v as f32);
+    scene.dart_door_open = rest.dart_door_open;
     scene.source = SourceTime {
         tick: snapshot.tick,
         time_ns: snapshot.time_ns,
     };
     scene.runes.clear();
-    scene
-        .runes
-        .extend(snapshot.runes.iter().enumerate().map(|(index, rune)| {
-            let big = rune.kind == RuneKind::Big;
-            let activated = rune.state == RuneState::Activated;
-            // An activated rune blinks its arms (a visual aid, see
-            // `--rune-flash-hz`); the rule text shows them lit.
-            let lit = !activated
-                || rune_lit(
-                    rune.state_since_ns,
-                    presentation_ns,
-                    flash.rune_flash_hz,
-                    flash.rune_flashes,
-                );
-            RuneAppearance {
-                hub_pose: pose_flu(rune.hub_pose),
-                angle_rad: rune.presentation_angle_rad(presentation_ns),
-                overlay_angle_rad: None,
-                active_blades: rune.active_blades,
-                // Big Rune shows hit blades only once the whole rune is activated.
-                activated_blades: rune.activated.map(|hit| hit && lit && (!big || activated)),
-                fully_activated: activated && lit,
-                progress_stages: std::array::from_fn(|stage| {
-                    big && lit && (stage as u32) < rune.completed_groups
-                }),
-                hit_flash: rune_flash.get(&(index as u32)).copied().unwrap_or_default(),
-            }
-        }));
     scene.outposts.clear();
-    scene.outposts.extend(
-        snapshot
-            .outposts
-            .iter()
-            .enumerate()
-            .map(|(index, outpost)| {
-                let outpost = outpost.presentation_at(presentation_ns);
-                OutpostAppearance {
-                    disabled: outpost.destroyed,
-                    origin: pose_flu(outpost.origin),
-                    angle_rad: outpost.angle_rad,
-                    armors: std::array::from_fn(|face| {
-                        pose_flu(
-                            outpost
-                                .armors
-                                .iter()
-                                .find(|armor| armor.id == face as u32)
-                                .expect("outpost snapshot has three faces")
-                                .pose,
-                        )
-                    }),
-                    hit_flash: outpost_flash
-                        .get(&(index as u32))
-                        .copied()
-                        .unwrap_or_default(),
-                }
-            }),
-    );
 }
 
 /// Apply native RMUC rules, target lights and HP overrides to caller-owned outputs.
@@ -676,50 +510,10 @@ pub fn native_scene_into(
 }
 
 #[cfg(test)]
-mod fixtures {
-    use rm_sim_world::{OutpostSnapshot, Pose, RuneKind, RuneSnapshot, RuneState};
-
-    pub fn rune(hub_pose: Pose) -> RuneSnapshot {
-        RuneSnapshot {
-            motion: None,
-            kind: RuneKind::Small,
-            active_blades: [true, false, false, false, false],
-            completed_groups: 0,
-            angular_speed_rad_s: std::f64::consts::PI / 3.,
-            time_ns: 0,
-            hub_pose,
-            target_radius_m: 0.7,
-            angle_rad: 0.,
-            state: RuneState::Activating,
-            active_blade: Some(0),
-            activated: [false; 5],
-            target_poses: rm_sim_world::rune::target_poses(hub_pose, 0.7, 0.),
-            state_since_ns: 0,
-        }
-    }
-    pub fn outpost(origin: Pose) -> OutpostSnapshot {
-        let mut snapshot = OutpostSnapshot {
-            speed_rad_s: rm_sim_world::outpost::DEFAULT_SPEED_RAD_S,
-            pivot_cad_m: rm_sim_world::outpost::PIVOT_CAD_M,
-            time_ns: 0,
-            origin,
-            angle_rad: 0.,
-            armors: vec![],
-            hp: 1000,
-            destroyed: false,
-            started_ns: None,
-            stopped_ns: None,
-            homing: false,
-        };
-        snapshot.rebuild_armors();
-        snapshot
-    }
-}
-#[cfg(test)]
 mod tests {
     use super::*;
     use glam::{DVec3, Quat, Vec3};
-    use rm_sim_world::{Caliber, ChassisConfig, Field, Pose, tick_ns};
+    use rm_sim_world::{Caliber, ChassisConfig, Field, Pose};
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4)
@@ -730,117 +524,9 @@ mod tests {
         [out.x as f64, out.y as f64, out.z as f64]
     }
     #[test]
-    fn presentation_reconstructs_motion_without_changing_source_or_authority() {
-        let mut checkpoint = Field::new(&Default::default()).unwrap().snapshot();
-        checkpoint
-            .runes
-            .push(fixtures::rune(Pose::at([6., 0., 1.6])));
-        checkpoint
-            .outposts
-            .push(fixtures::outpost(Pose::at([7., 0., 0.])));
-        let flash = FlashSettings {
-            hit_flash_ns: 50_000_000,
-            rune_flash_hz: 2.,
-            rune_flashes: 3,
-        };
-        let at = 123_000_000 / tick_ns() * tick_ns();
-        let presented = scene_state_at(&checkpoint, flash, at);
-        assert!(
-            (presented.runes[0].angle_rad - checkpoint.runes[0].presentation_angle_rad(at)).abs()
-                < 1e-12
-        );
-        assert_eq!(presented.source.tick, checkpoint.tick);
-        assert_eq!(presented.source.time_ns, checkpoint.time_ns);
-        let exact = scene_state_at(&checkpoint, flash, checkpoint.time_ns);
-        assert_eq!(
-            exact.outposts[0].angle_rad,
-            checkpoint.outposts[0].angle_rad
-        );
-    }
-
-    #[test]
-    fn rune_state_masks_clear_on_failure_deactivation_and_big_completion_blinks() {
-        let mut snapshot = Field::new(&Default::default()).unwrap().snapshot();
-        snapshot.time_ns = 3_000_000_000;
-        snapshot.runes.push(fixtures::rune(Pose::at([6., 0., 1.6])));
-        let flash = FlashSettings {
-            hit_flash_ns: 50_000_000,
-            rune_flash_hz: 2.,
-            rune_flashes: 3,
-        };
-        snapshot.runes[0].activated[0] = true;
-        assert!(scene_state(&snapshot, flash).runes[0].activated_blades[0]);
-        snapshot.runes[0].activated = [false; 5];
-        assert_eq!(
-            scene_state(&snapshot, flash).runes[0].activated_blades,
-            [false; 5]
-        );
-        let rune = &mut snapshot.runes[0];
-        rune.kind = RuneKind::Big;
-        rune.state = RuneState::Activated;
-        rune.activated = [true; 5];
-        rune.completed_groups = 5;
-        rune.state_since_ns = snapshot.time_ns - 300_000_000;
-        let dark = scene_state(&snapshot, flash);
-        assert_eq!(dark.runes[0].activated_blades, [false; 5]);
-        assert_eq!(dark.runes[0].progress_stages, [false; 5]);
-        assert!(!dark.runes[0].fully_activated);
-        snapshot.time_ns += 300_000_000;
-        let lit = scene_state(&snapshot, flash);
-        assert_eq!(lit.runes[0].progress_stages, [true; 5]);
-        assert!(lit.runes[0].fully_activated);
-    }
-
-    #[test]
-    fn activated_runes_blink_at_the_configured_rate() {
-        // 2 Hz: lit for the first quarter second of each half second.
-        assert!(rune_lit(1_000_000_000, 1_000_000_000, 2.0, 3));
-        assert!(rune_lit(1_000_000_000, 1_249_000_000, 2.0, 3));
-        assert!(!rune_lit(1_000_000_000, 1_250_000_000, 2.0, 3));
-        assert!(!rune_lit(1_000_000_000, 1_499_000_000, 2.0, 3));
-        assert!(rune_lit(1_000_000_000, 1_500_000_000, 2.0, 3));
-        // Three flashes take 1.5 s; the dark half of the fourth cycle stays lit.
-        assert!(!rune_lit(1_000_000_000, 2_300_000_000, 2.0, 3));
-        assert!(rune_lit(1_000_000_000, 2_800_000_000, 2.0, 3));
-        assert!(rune_lit(1_000_000_000, 9_800_000_000, 2.0, 3));
-        // A zero count blinks forever; a zero rate disables the blink;
-        // a clock behind the activation stays lit.
-        assert!(!rune_lit(1_000_000_000, 9_800_000_000, 2.0, 0));
-        assert!(rune_lit(1_000_000_000, 1_300_000_000, 0.0, 3));
-        assert!(rune_lit(5_000_000_000, 1_000_000_000, 2.0, 3));
-        // The scene adaptation applies it to the activated arms only.
-        let mut snapshot = Field::new(&Default::default()).unwrap().snapshot();
-        let mut rune = fixtures::rune(Pose::at([6., 0., 1.6]));
-        rune.state = RuneState::Activated;
-        rune.activated = [true; 5];
-        rune.active_blades = [false; 5];
-        snapshot.runes.push(rune);
-        let since = snapshot.runes[0].state_since_ns;
-        let flash = |hz| FlashSettings {
-            hit_flash_ns: 50_000_000,
-            rune_flash_hz: hz,
-            rune_flashes: 3,
-        };
-        let lit = scene_state(&snapshot, flash(0.0));
-        assert_eq!(lit.runes[0].activated_blades, [true; 5]);
-        // Step into the dark half of a 2 Hz blink: the first dark moment at
-        // least one step past the snapshot, wrapped forward by blink periods.
-        let period = 500_000_000;
-        let mut dark_at = since + 300_000_000;
-        dark_at += (snapshot.time_ns.saturating_sub(dark_at) / period + 1) * period;
-        snapshot.time_ns = dark_at;
-        let dark = scene_state(&snapshot, flash(2.0));
-        assert_eq!(dark.runes[0].activated_blades, [false; 5]);
-        let still_lit = scene_state(&snapshot, flash(0.0));
-        assert_eq!(still_lit.runes[0].activated_blades, [true; 5]);
-    }
-    #[test]
     fn hit_flash_window_follows_the_setting() {
         let mut snapshot = Field::new(&Default::default()).unwrap().snapshot();
         snapshot.time_ns = 300_000_000;
-        snapshot
-            .outposts
-            .push(fixtures::outpost(Pose::at([4., 0., 0.])));
         snapshot.hits.push(rm_sim_world::ArmorHit {
             time_ns: 100_000_000,
             projectile: 0,
@@ -858,24 +544,11 @@ mod tests {
             rune_outcome: None,
             damage: 0,
         });
-        let hit = &snapshot.hits[0];
-        let age_ns = snapshot.time_ns - hit.time_ns;
-        assert!(age_ns > 50_000_000, "{age_ns}");
-        let short = FlashSettings {
-            hit_flash_ns: 50_000_000,
-            rune_flash_hz: 0.0,
-            rune_flashes: 3,
-        };
-        let long = FlashSettings {
-            hit_flash_ns: age_ns + 1,
-            rune_flash_hz: 0.0,
-            rune_flashes: 3,
-        };
-        assert_eq!(
-            scene_state(&snapshot, short).outposts[0].hit_flash,
-            [false; 3]
-        );
-        assert!(scene_state(&snapshot, long).outposts[0].hit_flash[0]);
+        assert_eq!(flashing(&snapshot, 50_000_000).count(), 0);
+        assert_eq!(flashing(&snapshot, 200_000_000).count(), 0);
+        assert_eq!(flashing(&snapshot, 200_000_001).count(), 1);
+        snapshot.hits[0].detected = false;
+        assert_eq!(flashing(&snapshot, 200_000_001).count(), 0);
     }
     /// On a chassis rolled 20° the yaw stage stays bolted to the body and
     /// the pitch stage still points the barrel along the world aim.
@@ -959,6 +632,7 @@ mod tests {
 #[cfg(test)]
 mod extraction_tests {
     use super::*;
+    use rm_sim_render::sync::ProjectileAppearance;
     use rm_sim_world::{ChassisConfig, ChassisPlacement, Field, FieldConfig, RobotKind};
 
     fn chassis(config: ChassisConfig) -> ChassisSnapshot {
@@ -1016,53 +690,32 @@ mod extraction_tests {
     }
 
     #[test]
-    fn retained_output_preserves_selected_bodies_and_reuses_rule_buffers() {
-        let mut snapshot = Field::new(&FieldConfig::default()).unwrap().snapshot();
-        snapshot
-            .runes
-            .push(crate::fixtures::rune(Pose::at([6., 0., 1.6])));
-        snapshot
-            .outposts
-            .push(crate::fixtures::outpost(Pose::at([7., 0., 0.])));
-        let flash = FlashSettings {
-            hit_flash_ns: 50_000_000,
-            rune_flash_hz: 2.,
-            rune_flashes: 3,
+    fn reset_preserves_selected_bodies_and_clears_rule_appearances() {
+        let snapshot = Field::new(&FieldConfig::default()).unwrap().snapshot();
+        let mut scene = SceneState {
+            outposts: vec![OutpostAppearance {
+                disabled: false,
+                origin: PoseFlu::default(),
+                angle_rad: 1.,
+                armors: [PoseFlu::default(); 3],
+                hit_flash: [true; 3],
+            }],
+            projectiles: vec![ProjectileAppearance {
+                position_m: [1., 2., 3.],
+                radius_m: 0.01,
+            }],
+            chassis: vec![chassis_appearance(
+                &chassis(ChassisConfig::default()),
+                &[],
+                None,
+            )],
+            ..Default::default()
         };
-        let mut scene = scene_state_with_hits(&snapshot, flash, 123_000_000, &[]);
-        scene.projectiles.push(ProjectileAppearance {
-            position_m: [1., 2., 3.],
-            radius_m: 0.01,
-        });
-        scene.chassis.push(chassis_appearance(
-            &chassis(ChassisConfig::default()),
-            &[],
-            None,
-        ));
         let selected = (scene.projectiles.clone(), scene.chassis.clone());
-        let pointers = (scene.runes.as_ptr(), scene.outposts.as_ptr());
-        for time_ns in [0, 123_000_000, 999_000_000] {
-            scene_state_into(&snapshot, flash, time_ns, &[], &mut scene);
-            let expected = scene_state_with_hits(&snapshot, flash, time_ns, &[]);
-            assert_eq!(scene.runes, expected.runes);
-            assert_eq!(scene.outposts, expected.outposts);
-            assert_eq!((scene.runes.as_ptr(), scene.outposts.as_ptr()), pointers);
-            assert_eq!(
-                (&scene.projectiles, &scene.chassis),
-                (&selected.0, &selected.1)
-            );
-        }
-        snapshot.runes.clear();
-        snapshot.outposts.clear();
-        scene_state_into(&snapshot, flash, 0, &[], &mut scene);
+        let pointer = scene.outposts.as_ptr();
+        scene_state_into(&snapshot, &mut scene);
         assert!(scene.runes.is_empty() && scene.outposts.is_empty());
-    }
-
-    #[test]
-    fn flash_settings_round_trip_keeps_the_existing_field_schema() {
-        let json = r#"{"hit_flash_ns":50000000,"rune_flash_hz":2.0,"rune_flashes":3}"#;
-        let flash: FlashSettings = serde_json::from_str(json).unwrap();
-        assert_eq!(flash.hit_flash_ns, 50_000_000);
-        assert_eq!(serde_json::to_string(&flash).unwrap(), json);
+        assert_eq!(scene.outposts.as_ptr(), pointer);
+        assert_eq!((scene.projectiles, scene.chassis), selected);
     }
 }

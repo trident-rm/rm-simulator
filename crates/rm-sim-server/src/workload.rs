@@ -143,11 +143,9 @@ mod tests {
     fn the_field_carries_two_native_runes_and_authority() {
         let (simulation, _) = simulation(1);
         let state = simulation.state();
-        assert!(state.field.runes.is_empty());
         assert_eq!(
             state.field.rmuc_2027.as_ref().unwrap().config.runes.len(),
             2
         );
-        assert!(state.field.referee.is_none());
     }
 }

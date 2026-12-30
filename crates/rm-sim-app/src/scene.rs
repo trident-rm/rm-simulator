@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! World snapshots into the renderer's `SceneState`: the static CAD
-//! instances, the rune and outpost light overlays, projectiles, hit
+//! instances, the rune light overlays, projectiles, hit
 //! flashes and the chassis visuals. The renderer is passive; this is the
 //! only place that decides what it shows.
 use bevy::prelude::*;
 use rm_sim_render::{
     RenderingConfig, TeamColor,
-    armor::{ArmorAtlas, DiffuserProfile},
-    cad::{CadInstance, CadJoint, CadRole, CadRuneFace, CadTargetLight, JointDriver},
-    camera_appearance, lighting, outpost, rune,
+    cad::{CadInstance, CadJoint, CadRole, CadTargetLight, JointDriver},
+    camera_appearance, lighting, rune,
     sync::{ProjectileAppearance, SceneInput},
 };
-use rm_sim_server::{
-    cad_assets::CadAssets,
-    layout::{outpost_team, rune_team},
-};
-use rm_sim_world::{ArmorTarget, FieldSnapshot, RefereeSnapshot, Team, outpost as outpost_rules};
+use rm_sim_server::cad_assets::CadAssets;
+use rm_sim_world::{ArmorTarget, Team};
 use std::collections::HashMap;
 
 use crate::controls::{Drive, PlayerCamera};
@@ -38,20 +34,14 @@ pub struct ArenaBounds(pub [[f64; 3]; 2]);
 pub struct Appearance(pub RenderingConfig);
 /// Build the ordered CAD instances of a whole field: the floor and arena shell,
 /// the single rune, every outpost, base and tech core, then each extra static
-/// asset. The floor and arena shell take a grey scenery override; base and tech
-/// core placements take the side's team colour.
+/// asset. Materials keep their source colours.
 ///
-/// `rune_faces` registers the rune asset's named face nodes so the rune angle
-/// turns them; false leaves the CAD rune static, as `--no-rune` does.
-/// `base_plates` hides the base asset's imported armor-plate and unclassified
-/// meshes, so pass true when live bases draw those plates from rule state.
-///
-/// An asset that exports visual semantics gets a `CadRole::Semantic` role
-/// instead, binding its joints to the rune angle, the outpost rotor and the
-/// base gate, dart target and dart door mechanisms. Instance order is the
-/// renderer's spawn order and must stay stable across joins.
-pub fn cad_instances(cad: &CadAssets, rune_faces: bool, base_plates: bool) -> Vec<CadInstance> {
-    let instances = cad_instances_inner(cad, rune_faces, base_plates);
+/// Assets with native RMUC 2027 bindings get a `CadRole::Semantic` role that
+/// binds their joints to the rune angle, outpost rotor and base shield, and
+/// their optical nodes to detector lights. Instance order is the renderer's
+/// spawn order and must stay stable across joins.
+pub fn cad_instances(cad: &CadAssets) -> Vec<CadInstance> {
+    let instances = cad_instances_inner(cad);
     #[cfg(target_arch = "wasm32")]
     let instances = instances
         .into_iter()
@@ -62,294 +52,126 @@ pub fn cad_instances(cad: &CadAssets, rune_faces: bool, base_plates: bool) -> Ve
         .collect();
     instances
 }
-fn cad_instances_inner(cad: &CadAssets, rune_faces: bool, base_plates: bool) -> Vec<CadInstance> {
+fn cad_instances_inner(cad: &CadAssets) -> Vec<CadInstance> {
     if cad.floor.file.is_empty() {
         return Vec::new();
     }
-    if cad.rest_pose_only {
-        let arena = transform_of(&cad.arena_pose());
-        let mut instances = Vec::new();
-        for asset in [
-            &cad.floor,
-            &cad.arena_static,
-            &cad.rune,
-            &cad.outpost,
-            &cad.base,
-            &cad.tech_core,
-        ]
-        .into_iter()
-        .chain(&cad.static_assets)
-        {
-            if cad.rmul_2027.is_some() && asset.file != cad.floor.file {
-                continue;
-            }
-            let transforms = if asset.placements.is_empty() {
-                vec![arena]
-            } else {
-                asset.placements.iter().map(transform_of).collect()
-            };
-            instances.extend(transforms.into_iter().map(|transform| {
-                let side =
-                    rm_sim_server::layout::side_team(-f64::from(transform.translation.z)).index();
-                let joints = cad
-                    .rmuc_2027
-                    .as_ref()
-                    .map(|b| {
-                        b.motions(cad, asset)
+    let arena = transform_of(&cad.arena_pose());
+    let mut instances = Vec::new();
+    for asset in [
+        &cad.floor,
+        &cad.arena_static,
+        &cad.rune,
+        &cad.outpost,
+        &cad.base,
+        &cad.tech_core,
+    ]
+    .into_iter()
+    .chain(&cad.static_assets)
+    {
+        if cad.rmul_2027.is_some() && asset.file != cad.floor.file {
+            continue;
+        }
+        let transforms = if asset.placements.is_empty() {
+            vec![arena]
+        } else {
+            asset.placements.iter().map(transform_of).collect()
+        };
+        instances.extend(transforms.into_iter().map(|transform| {
+            let side =
+                rm_sim_server::layout::side_team(-f64::from(transform.translation.z)).index();
+            let joints = cad
+                .rmuc_2027
+                .as_ref()
+                .map(|b| {
+                    b.motions(cad, asset)
+                        .iter()
+                        .enumerate()
+                        .map(|(mi, m)| CadJoint {
+                            id: m.id.clone(),
+                            axis: Vec3::from_array(m.axis.map(|v| v as f32)),
+                            prismatic: m.limits.is_some(),
+                            limits: m.limits.map(|v| v.map(|v| v as f32)),
+                            driver: Some(if asset.file == cad.rune.file {
+                                JointDriver::Rune {
+                                    index: mi as u32,
+                                    sign: 1.,
+                                }
+                            } else if m.limits.is_some() {
+                                JointDriver::BaseOpening { team: side }
+                            } else {
+                                JointDriver::Outpost { index: side as u32 }
+                            }),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let target_lights = cad
+                .rmuc_2027
+                .as_ref()
+                .and_then(|b| {
+                    if asset.file == cad.rune.file {
+                        return Some(
+                            b.rune_arms
+                                .iter()
+                                .enumerate()
+                                .flat_map(|(i, arms)| {
+                                    arms.iter().enumerate().map(move |(blade, node)| {
+                                        CadTargetLight {
+                                            node: node.clone(),
+                                            target: (512 + i * 5 + blade) as u64,
+                                            source_color: if i == 0 {
+                                                Color::srgb(1., 0., 0.)
+                                            } else {
+                                                Color::srgb(0., 0., 1.)
+                                            },
+                                            // The released CAD uses a second red swatch
+                                            // on part of each red Rune arm's light strip.
+                                            alternate_source_color: (i == 0)
+                                                .then_some(Color::srgb(1., 0.0271, 0.0271)),
+                                        }
+                                    })
+                                })
+                                .collect::<Vec<_>>(),
+                        );
+                    }
+                    let (name, offset, source_color) = if asset.file == cad.base.file {
+                        ("base", 0, Color::srgb(1., 0., 0.))
+                    } else if asset.file == cad.outpost.file {
+                        ("outpost", 128, Color::srgb(0., 1., 1.))
+                    } else {
+                        return None;
+                    };
+                    b.report.get(name).map(|report| {
+                        report
+                            .detector_bodies
                             .iter()
                             .enumerate()
-                            .map(|(mi, m)| rm_sim_render::cad::CadJoint {
-                                id: m.id.clone(),
-                                axis: Vec3::from_array(m.axis.map(|v| v as f32)),
-                                prismatic: m.limits.is_some(),
-                                limits: m.limits.map(|v| v.map(|v| v as f32)),
-                                driver: Some(if asset.file == cad.rune.file {
-                                    JointDriver::Rune {
-                                        index: mi as u32,
-                                        sign: 1.,
-                                    }
-                                } else if m.limits.is_some() {
-                                    rm_sim_render::cad::JointDriver::BaseOpening { team: side }
-                                } else {
-                                    rm_sim_render::cad::JointDriver::Outpost { index: side as u32 }
-                                }),
+                            .map(|(index, body)| CadTargetLight {
+                                node: format!("source_body_{body}"),
+                                target: offset + (side * 32 + index) as u64,
+                                source_color,
+                                alternate_source_color: None,
                             })
                             .collect::<Vec<_>>()
                     })
-                    .unwrap_or_default();
-                let target_lights = cad
-                    .rmuc_2027
-                    .as_ref()
-                    .and_then(|b| {
-                        if asset.file == cad.rune.file {
-                            return Some(
-                                b.rune_arms
-                                    .iter()
-                                    .enumerate()
-                                    .flat_map(|(i, arms)| {
-                                        arms.iter().enumerate().map(move |(blade, node)| {
-                                            CadTargetLight {
-                                                node: node.clone(),
-                                                target: (512 + i * 5 + blade) as u64,
-                                                source_color: if i == 0 {
-                                                    Color::srgb(1., 0., 0.)
-                                                } else {
-                                                    Color::srgb(0., 0., 1.)
-                                                },
-                                                // The released CAD uses a second red swatch
-                                                // on part of each red Rune arm's light strip.
-                                                alternate_source_color: (i == 0)
-                                                    .then_some(Color::srgb(1., 0.0271, 0.0271)),
-                                            }
-                                        })
-                                    })
-                                    .collect::<Vec<_>>(),
-                            );
-                        }
-                        let (name, offset, source_color) = if asset.file == cad.base.file {
-                            ("base", 0, Color::srgb(1., 0., 0.))
-                        } else if asset.file == cad.outpost.file {
-                            ("outpost", 128, Color::srgb(0., 1., 1.))
-                        } else {
-                            return None;
-                        };
-                        b.report.get(name).map(|report| {
-                            report
-                                .detector_bodies
-                                .iter()
-                                .enumerate()
-                                .map(|(index, body)| CadTargetLight {
-                                    node: format!("source_body_{body}"),
-                                    target: offset + (side * 32 + index) as u64,
-                                    source_color,
-                                    alternate_source_color: None,
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .unwrap_or_default();
-                CadInstance {
-                    team: (!target_lights.is_empty()).then(|| team_color(Team::BOTH[side])),
-                    file: asset.file.clone(),
-                    transform,
-                    role: if joints.is_empty() {
-                        CadRole::Static { base_color: None }
-                    } else {
-                        CadRole::Semantic {
-                            scene: 0,
-                            joints,
-                            hidden_ids: vec![],
-                            rune_faces: vec![],
-                            target_lights,
-                        }
-                    },
-                }
-            }));
-        }
-        return instances;
-    }
-
-    let arena = transform_of(&cad.arena_pose());
-    let mut instances = vec![
-        CadInstance {
-            team: None,
-            file: cad.floor.file.clone(),
-            transform: arena,
-            role: CadRole::Static {
-                base_color: Some(Color::srgb(0.24, 0.25, 0.27)),
-            },
-        },
-        CadInstance {
-            team: None,
-            file: cad.arena_static.file.clone(),
-            transform: arena,
-            role: CadRole::Static {
-                base_color: Some(Color::srgb(0.60, 0.61, 0.63)),
-            },
-        },
-        CadInstance {
-            team: None,
-            file: cad.rune.file.clone(),
-            transform: transform_of(&cad.rune.placements[0]),
-            role: CadRole::Rune {
-                faces: if rune_faces {
-                    (0..2)
-                        .map(|face| CadRuneFace {
-                            node: format!("face_{face}"),
-                            rune: face as u32,
-                            color: team_color(rune_team(&rm_sim_server::layout::cad_rune_hub(
-                                &cad.rune.placements[0],
-                                face,
-                            ))),
-                            spin: if face == 0 { -1.0 } else { 1.0 },
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-            },
-        },
-    ];
-    for (index, placement) in cad.outpost.placements.iter().enumerate() {
-        instances.push(CadInstance {
-            team: Some(team_color(outpost_team(placement))),
-            file: cad.outpost.file.clone(),
-            transform: transform_of(placement),
-            role: CadRole::Outpost {
-                outpost: index as u32,
-            },
-        });
-    }
-    for asset in [&cad.base, &cad.tech_core]
-        .into_iter()
-        .chain(&cad.static_assets)
-    {
-        for placement in &asset.placements {
-            instances.push(CadInstance {
-                team: (asset.file == cad.base.file || asset.file == cad.tech_core.file).then(
-                    || team_color(rm_sim_server::layout::side_team(placement.translation_m[0])),
-                ),
-                file: asset.file.clone(),
-                transform: transform_of(placement),
-                role: CadRole::Static { base_color: None },
-            });
-        }
-    }
-    for instance in &mut instances {
-        let asset = [
-            &cad.floor,
-            &cad.arena_static,
-            &cad.rune,
-            &cad.outpost,
-            &cad.base,
-            &cad.tech_core,
-        ]
-        .into_iter()
-        .chain(&cad.static_assets)
-        .find(|asset| asset.file == instance.file)
-        .expect("CAD instance asset");
-        if let Some(semantics) = asset.visual_semantics() {
-            let joints = semantics
-                .joints
-                .iter()
-                .map(|joint| {
-                    let driver = match &instance.role {
-                        CadRole::Rune { faces } => faces
-                            .iter()
-                            .find(|face| joint.id == format!("rune.face.{}.spin", face.rune))
-                            .map(|face| JointDriver::Rune {
-                                index: face.rune,
-                                sign: face.spin,
-                            }),
-                        CadRole::Outpost { outpost } if joint.id == "outpost.spin" => {
-                            Some(JointDriver::Outpost { index: *outpost })
-                        }
-                        _ => {
-                            let team = rm_sim_server::layout::side_team(-f64::from(
-                                instance.transform.translation.z,
-                            ))
-                            .index();
-                            rm_sim_server::layout::mechanism_joint(joint).map(|kind| match kind {
-                                rm_sim_world::referee::Mechanism::Rune => JointDriver::Rune {
-                                    index: team as u32,
-                                    sign: 1.,
-                                },
-                                rm_sim_world::referee::Mechanism::Outpost => {
-                                    JointDriver::Outpost { index: team as u32 }
-                                }
-                                rm_sim_world::referee::Mechanism::Base => {
-                                    JointDriver::BaseOpening { team }
-                                }
-                                rm_sim_world::referee::Mechanism::DartTarget => {
-                                    JointDriver::DartTarget
-                                }
-                                rm_sim_world::referee::Mechanism::DartDoor => {
-                                    JointDriver::DartDoor { team }
-                                }
-                            })
-                        }
-                    };
-                    CadJoint {
-                        id: joint.id.clone(),
-                        axis: Vec3::from_array(joint.axis.map(|v| v as f32)),
-                        prismatic: joint.kind == "prismatic",
-                        limits: joint.limits.map(|v| v.map(|x| x as f32)),
-                        driver,
-                    }
                 })
-                .collect();
-            // Optical dimensions are not exported yet. Keep the existing rule
-            // overlay, replacing only explicitly classified outpost armor modules.
-            let mut hidden_ids: Vec<String> = if matches!(instance.role, CadRole::Outpost { .. }) {
-                semantics
-                    .nodes
-                    .iter()
-                    .filter(|node| {
-                        node.metadata["roles"]
-                            .as_array()
-                            .is_some_and(|roles| roles.iter().any(|role| role == "armor_module"))
-                    })
-                    .map(|node| node.id.clone())
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if base_plates && asset.file == cad.base.file {
-                hidden_ids.extend((0..3).map(|i| format!("base.reconstructed.armor.{i}")));
-                hidden_ids.extend((21..=29).map(|i| format!("base.unclassified.{i}")));
+                .unwrap_or_default();
+            CadInstance {
+                team: (!target_lights.is_empty()).then(|| team_color(Team::BOTH[side])),
+                file: asset.file.clone(),
+                transform,
+                role: if joints.is_empty() {
+                    CadRole::Static
+                } else {
+                    CadRole::Semantic {
+                        scene: 0,
+                        joints,
+                        target_lights,
+                    }
+                },
             }
-            let rune_faces = match &instance.role {
-                CadRole::Rune { faces } => faces.clone(),
-                _ => Vec::new(),
-            };
-            instance.role = CadRole::Semantic {
-                scene: semantics.scene,
-                joints,
-                hidden_ids,
-                rune_faces,
-                target_lights: vec![],
-            };
-        }
+        }));
     }
     instances
 }
@@ -410,13 +232,10 @@ pub fn setup_stadium(
     }
 }
 
-/// Spawn the rune and outpost overlays, the crosshair
-/// and the HUD text.
+/// Spawn the rune overlays, the practice floor and the HUD.
 #[allow(clippy::too_many_arguments)]
 pub fn setup(
     mut commands: Commands,
-    atlas: Res<ArmorAtlas>,
-    diffuser: Res<DiffuserProfile>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     appearance: Res<Appearance>,
@@ -495,21 +314,11 @@ pub fn setup(
             }
         }
     }
-    let rune_teams = snapshot.rmuc_2027.as_ref().map_or_else(
-        || {
-            snapshot
-                .runes
-                .iter()
-                .enumerate()
-                .map(|(index, rune)| {
-                    referee_team(snapshot, |r| &r.rune_teams, index)
-                        .unwrap_or_else(|| rune_team(&rune.hub_pose))
-                })
-                .collect::<Vec<_>>()
-        },
-        |native| Team::BOTH[..native.config.runes.len()].to_vec(),
-    );
-    for (index, team) in rune_teams.into_iter().enumerate() {
+    let runes = snapshot
+        .rmuc_2027
+        .as_ref()
+        .map_or(0, |native| native.config.runes.len());
+    for (index, team) in Team::BOTH.into_iter().take(runes).enumerate() {
         rune::spawn_rune(
             &mut commands,
             &mut meshes,
@@ -519,46 +328,6 @@ pub fn setup(
             team_color(team),
         );
     }
-    if !snapshot.outposts.is_empty() || !snapshot.bases.is_empty() {
-        let optics = outpost::OutpostOptics {
-            emission_profile: diffuser.0.clone(),
-            boxes: outpost_rules::HOUSING_BOXES
-                .iter()
-                .map(|(p, s)| (p.map(|x| x as f32), s.map(|x| x as f32)))
-                .collect(),
-            face_size_m: [
-                outpost_rules::FACE_WIDTH_M as f32,
-                outpost_rules::FACE_HEIGHT_M as f32,
-            ],
-            light_span_m: outpost_rules::LIGHT_SPAN_M as f32,
-            light_length_m: outpost_rules::LIGHT_LENGTH_M as f32,
-            rendering,
-        };
-        for (id, base) in snapshot.bases.iter().enumerate() {
-            outpost::spawn_base(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                id as u32,
-                &optics,
-                &atlas,
-                team_color(base.config.team),
-            );
-        }
-        for (id, outpost) in snapshot.outposts.iter().enumerate() {
-            let team = referee_team(snapshot, |r| &r.outpost_teams, id)
-                .unwrap_or_else(|| outpost_team(&outpost.origin));
-            outpost::spawn(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                id as u32,
-                &optics,
-                &atlas,
-                team_color(team),
-            );
-        }
-    }
     crate::hud::spawn_hud(&mut commands);
 }
 
@@ -567,14 +336,14 @@ pub fn setup(
 ///
 /// The source is the session checkpoint plus locally predicted projectiles.
 /// While the session is live and unpaused, rune blade,
-/// outpost, base plate and dart target poses are evaluated at the time a shot
+/// outpost and base plate poses are evaluated at the time a shot
 /// fired now would use, so the drawn scene matches the aim. A pending
 /// screenshot or a pause uses the snapshot's own time instead.
 ///
 /// The driven chassis uses its predicted pose while live; every other chassis
 /// is sampled from the remote pose history at `remote_view_time_ns`. A pending
 /// screenshot or a pause falls every chassis back to the snapshot. An HP
-/// fraction from the referee's robot record overrides the default full bar, and
+/// fraction from the native match overrides the default full bar, and
 /// detected armor hits keep the grey strike flash for `hit_flash_ns`, an app
 /// setting rather than a rule constant.
 pub fn publish_scene(
@@ -586,12 +355,12 @@ pub fn publish_scene(
 ) {
     if capture.is_none() {
         let now = session.time.now();
-        let duration_ns = session.flash.hit_flash_ns;
+        let duration_ns = session.hit_flash_ns;
         session.hit_feedback.present(now, duration_ns);
     }
     let snapshot = &session.snapshot;
     let live_presentation = capture.is_none();
-    // Runes, outposts and the dart target move as functions of time, so they
+    // Runes and outposts move as functions of time, so they
     // are drawn where they will be when a shot taken now leaves the gun.
     let time_ns = if live_presentation && !session.paused {
         session.fire_time_ns()
@@ -601,13 +370,13 @@ pub fn publish_scene(
     let hits: Vec<_> = if live_presentation {
         session
             .hit_feedback
-            .visible(session.time.now(), session.flash.hit_flash_ns)
+            .visible(session.time.now(), session.hit_flash_ns)
             .collect()
     } else {
-        flashing(snapshot, session.flash.hit_flash_ns).collect()
+        flashing(snapshot, session.hit_flash_ns).collect()
     };
     let scene = input.0.get_or_insert_default();
-    rm_sim_presentation::scene_state_into(snapshot, session.flash, time_ns, &hits, scene);
+    rm_sim_presentation::scene_state_into(snapshot, scene);
     scene.projectiles.clear();
     scene.projectiles.extend(
         session
@@ -652,7 +421,7 @@ pub fn publish_scene(
                     .any(|n| n.chassis == chassis.id)
                     .then_some(rm_sim_server::protocol::Robot::Sentry)
             });
-        let mut appearance = chassis_appearance(
+        chassis_appearance(
             if mine && live_presentation {
                 session.presented_chassis().unwrap_or(chassis)
             } else {
@@ -660,15 +429,7 @@ pub fn publish_scene(
             },
             flash,
             robot,
-        );
-        if let Some(robot) = snapshot
-            .referee
-            .as_ref()
-            .and_then(|r| r.robots.iter().find(|r| r.id == chassis.id))
-        {
-            appearance.hp_fraction = robot.hp as f32 / robot.max_hp.max(1) as f32;
-        }
-        appearance
+        )
     }));
     rm_sim_presentation::native_scene_into(
         snapshot,
@@ -678,18 +439,6 @@ pub fn publish_scene(
         scene,
         &mut targets.0,
     );
-}
-
-/// Owner of field object `index` according to the referee, if there is one.
-fn referee_team(
-    snapshot: &FieldSnapshot,
-    owners: impl Fn(&RefereeSnapshot) -> &Vec<Team>,
-    index: usize,
-) -> Option<Team> {
-    snapshot
-        .referee
-        .as_ref()
-        .and_then(|referee| owners(referee).get(index).copied())
 }
 
 fn team_color(team: Team) -> TeamColor {
@@ -740,11 +489,9 @@ mod tests {
             terrain_collision: None,
             rmul_2027: None,
             rmuc_2027: None,
-            season: rm_sim_world::season::Season::Rm2026,
-            rest_pose_only: false,
+            rest_pose_only: true,
             root: std::path::PathBuf::new(),
             floor_top_cad_m: -1.6,
-            collision_solids: true,
             floor: asset("floor", 0),
             arena_static: asset("arena", 0),
             rune: asset("rune", 1),
@@ -758,31 +505,26 @@ mod tests {
                 asset("footing", 2),
             ],
         };
-        let instances = cad_instances(&cad, true, false);
+        let instances = cad_instances(&cad);
         assert_eq!(instances.len(), 16);
         for asset in &cad.static_assets {
             let drawn: Vec<_> = instances.iter().filter(|i| i.file == asset.file).collect();
             assert_eq!(drawn.len(), asset.placements.len());
             for (instance, placement) in drawn.iter().zip(&asset.placements) {
                 assert_eq!(instance.transform, transform_of(placement));
-                assert!(matches!(
-                    instance.role,
-                    CadRole::Static { base_color: None }
-                ));
+                assert!(matches!(instance.role, CadRole::Static));
             }
         }
     }
     #[test]
-    fn rest_pose_cad_keeps_source_color_and_never_binds_old_animation() {
+    fn unbound_cad_keeps_source_color_and_binds_no_animation() {
         let mut cad = crate::session::test_cad_assets();
-        cad.rest_pose_only = true;
-        cad.season = rm_sim_world::season::Season::Rm2027;
         cad.floor.placements.clear();
         cad.arena_static.placements.clear();
-        let instances = cad_instances(&cad, true, true);
+        let instances = cad_instances(&cad);
         assert_eq!(instances.len(), 6);
         assert_eq!(instances[0].transform, transform_of(&cad.arena_pose()));
         assert!(instances.iter().all(|instance| instance.team.is_none()
-            && matches!(instance.role, CadRole::Static { base_color: None })));
+            && matches!(instance.role, CadRole::Static)));
     }
 }

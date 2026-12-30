@@ -94,8 +94,6 @@ fn load(path: &Path, common: &Path) -> Result<StaticGeometry> {
     let mut field = Field::new(&layout::field_config(
         &cad,
         &layout::LayoutOptions {
-            rune: None,
-            outpost_speed_rad_s: 0.,
             terrain: true,
             referee: false,
             projectile_policy: Default::default(),

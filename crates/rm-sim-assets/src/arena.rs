@@ -10,7 +10,8 @@ use rm_sim_physics::{
     StaticGeometry, StepDuration, TargetFace, WorldPhysics, session::RobotScenario,
 };
 /// Catch plane used while constructing CAD scenes; installed arenas remove it.
-/// This simulator setting is below the source crowned slab.
+/// This simulator setting is below the crowned RMUC 2027 slab,
+/// whose side walls stand about 0.21 m below its centre line.
 pub const CATCH_FLOOR_M: f64 = -0.45;
 const FIXED_NODE: &str = "static";
 /// Everything rigid the chassis and projectiles collide with, in FLU metres.

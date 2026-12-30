@@ -23,8 +23,7 @@ use rm_sim_server::{
     snapshot_codec::encode_player_message,
 };
 use rm_sim_world::{
-    ArmorTarget, Caliber, ChassisCommand, Field, FieldSnapshot, Pose, RuneKind, Shot,
-    StaticGeometry, Team,
+    ArmorTarget, Caliber, ChassisCommand, Field, FieldSnapshot, Pose, Shot, StaticGeometry, Team,
     projectile::{ProjectilePolicy, RemovalReason},
     tick_ns,
 };
@@ -208,29 +207,31 @@ fn aim(from_m: [f64; 3], target_m: [f64; 3], jitter_rad: [f64; 2]) -> Pose {
     }
 }
 
-/// Resolve a scheduled launch against the field as it stands now.
-fn resolve(field: &Field, snapshot: &FieldSnapshot, launch: &Launch) -> Option<(Pose, Shot)> {
+/// Resolve a scheduled launch against the bound targets at rest and the chassis
+/// as they stand now.
+fn resolve(
+    targets: &rm_sim_world::rmuc_2027::Config,
+    snapshot: &FieldSnapshot,
+    launch: &Launch,
+) -> Option<(Pose, Shot)> {
     let pick = launch.pick;
     // Armor scenarios stand the muzzle off along the face's outward normal, so
     // a scripted shot actually meets the scoring side.
     let mut normal: Option<[f64; 3]> = None;
     let (target_m, speed_limit) = match launch.scenario {
         0 => {
-            let outpost = &snapshot.outposts[pick % snapshot.outposts.len().max(1)];
-            let armor = outpost.armors.get(pick % outpost.armors.len().max(1))?;
+            let armor = &targets.outposts[pick % 2].detectors[pick % 3];
             normal = Some(rotate(armor.pose.rotation_wxyz, [1.0, 0.0, 0.0]));
             (armor.pose.translation_m, 25.0)
         }
         1 => {
-            let rune = snapshot.runes.first()?;
-            let pose = rune.target_poses[pick % 5];
-            // A rune target's local +x points into the wheel, away from the shooter.
-            normal = Some(rotate(pose.rotation_wxyz, [-1.0, 0.0, 0.0]));
+            let pose = targets.runes.first()?.targets[pick % 5];
+            normal = Some(rotate(pose.rotation_wxyz, [1.0, 0.0, 0.0]));
             (pose.translation_m, 25.0)
         }
         2 => {
-            let base = snapshot.bases.get(pick % snapshot.bases.len().max(1))?;
-            let pose = base.config.plates[pick % 7];
+            let base = &targets.bases[pick % 2];
+            let pose = base[pick % base.len()].pose;
             normal = Some(rotate(pose.rotation_wxyz, [1.0, 0.0, 0.0]));
             (pose.translation_m, 25.0)
         }
@@ -267,8 +268,8 @@ fn resolve(field: &Field, snapshot: &FieldSnapshot, launch: &Launch) -> Option<(
             ([side * 12.0, side * 6.0, 2.2], 25.0)
         }
         _ => {
-            let base = snapshot.bases.get(pick % snapshot.bases.len().max(1))?;
-            (base.config.plates[pick % 7].translation_m, 12.0)
+            let base = &targets.bases[pick % 2];
+            (base[pick % base.len()].pose.translation_m, 12.0)
         }
     };
     // Stand off the aim point along the face normal, or along a
@@ -295,7 +296,6 @@ fn resolve(field: &Field, snapshot: &FieldSnapshot, launch: &Launch) -> Option<(
         from[1].clamp(-7.0, 7.0),
         from[2],
     ];
-    let _ = field;
     Some((
         aim(from, target_m, launch.jitter_rad),
         Shot {
@@ -372,14 +372,17 @@ fn run_arm(
     trajectories: &mut String,
 ) -> anyhow::Result<Metrics> {
     let options = LayoutOptions {
-        rune: Some(RuneKind::Small),
-        outpost_speed_rad_s: 0.4,
         terrain: true,
         // No referee: the volley must not be throttled by ammo allowances, and
         // no robot may be defeated out of the workload half way through a run.
         referee: false,
         projectile_policy: arm.policy,
     };
+    let targets = cad
+        .rmuc_2027
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("the package has no RMUC 2027 bindings"))?
+        .config();
     let config = layout::field_config(cad, &options);
     let mut field = Field::new(&config)?;
     layout::add_terrain(&mut field, terrain)?;
@@ -434,7 +437,7 @@ fn run_arm(
             let launch = launches[launch_index];
             launch_index += 1;
             let snapshot = field.snapshot();
-            if let Some((muzzle, shot)) = resolve(&field, &snapshot, &launch)
+            if let Some((muzzle, shot)) = resolve(&targets, &snapshot, &launch)
                 && field.fire(muzzle, shot, None).is_ok()
                 && measuring
             {

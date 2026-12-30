@@ -74,7 +74,6 @@ struct PlayerSnapshot {
     shot_results: Aligned<Vec<Aligned<crate::protocol::ShotResult>>>,
     /// Registered hits only; hit times are stamp codes.
     hits: Aligned<Vec<Aligned<rm_sim_world::ArmorHit>>>,
-    bases: Aligned<Vec<Aligned<rm_sim_world::BaseSnapshot>>>,
     rules: Aligned<DerivedRules>,
     chassis: Aligned<Vec<Aligned<ChassisRecord>>>,
     /// One per `chassis` record, in the same order.
@@ -97,8 +96,7 @@ struct Header {
     /// [`PlayerSnapshot::for_each_field_stamp`] visits them.
     sub_tick_ns: Vec<u32>,
 }
-// Native authority is encoded once in DerivedRules. Historical presentation
-// arrays must be empty; they cannot supply rule state or restore an old match.
+// Native authority is encoded once in DerivedRules.
 // A trajectory is immutable bulk data plus a small changing cursor. Packing it
 // separately keeps a complete restore within the pacer's 64 KiB world budget,
 // including on the raw loopback carrier. Source calibration stays exact.
@@ -533,14 +531,13 @@ struct ProjectileWire {
 /// Rewrites absolute nanosecond timestamps as small tick codes and back.
 ///
 /// Code 0 is the clock's current time, so a value that tracks the clock
-/// (a rune's or the referee's own time, the economy's round time) costs one
+/// (such as the round time) costs one
 /// byte and never changes between frames. Any other stamp `t` splits into
 /// whole ticks `t / tick_ns()` and a remainder; the code is
 /// `1 + 2 * ticks + (remainder != 0)`, and a nonzero remainder is appended to
 /// the checkpoint's sub-tick list. Rule stamps land on the 128 Hz grid except
-/// where the rules add a nanosecond (a hit window "exactly at 2.5 s is valid")
-/// or a referee skip moves the round clock by an arbitrary amount, so the
-/// remainder keeps every value exact. Whole ticks since the clock's zero are
+/// where the rules add a nanosecond (a hit window "exactly at 2.5 s is valid"),
+/// so the remainder keeps every value exact. Whole ticks since the clock's zero are
 /// used rather than ages against the checkpoint tick: an unchanged stamp then
 /// has the same code in every frame and costs one bit in a delta.
 struct StampCodes<'a> {
@@ -628,7 +625,7 @@ impl PlayerSnapshot {
     }
 
     /// The checkpoint for `state`. Refuses a state whose field has no restore,
-    /// whose clock is off the tick grid, or whose rune, outpost or referee views
+    /// whose clock is off the tick grid, or whose competition views
     /// differ from what the restore gives: the checkpoint carries only the
     /// restore, so such views could not be reproduced.
     fn from_state(state: &SimulationState) -> io::Result<Self> {
@@ -638,10 +635,6 @@ impl PlayerSnapshot {
             Some(restore)
                 if restore.step_duration == rm_sim_world::StepDuration::default()
                     && now_ns == Some(field.time_ns)
-                    && field.runes.is_empty()
-                    && field.outposts.is_empty()
-                    && field.bases.is_empty()
-                    && field.referee.is_none()
                     && field.rmuc_2027 == restore.rmuc_2027
                     && field.rmul_2027 == restore.rmul_2027
                     && !(restore.rmuc_2027.is_some() && restore.rmul_2027.is_some()) =>
@@ -735,7 +728,6 @@ impl PlayerSnapshot {
                     .map(Aligned)
                     .collect(),
             ),
-            bases: Aligned(field.bases.iter().cloned().map(Aligned).collect()),
             rules: Aligned(rules),
             chassis: Aligned(chassis),
             motion,
@@ -777,7 +769,6 @@ impl PlayerSnapshot {
             header,
             shot_results,
             hits,
-            bases,
             rules,
             chassis: records,
             motion,
@@ -790,9 +781,6 @@ impl PlayerSnapshot {
         if let Some(game) = &restore.rmul_2027 {
             game.validate().map_err(invalid)?;
         }
-        let runes = Vec::new();
-        let outposts = Vec::new();
-        let referee = None;
         let restore = Some(restore);
         if records.len() != motion.len() {
             return Err(invalid(
@@ -890,17 +878,13 @@ impl PlayerSnapshot {
             shot_results: shot_results.0.into_iter().map(|result| result.0).collect(),
             paused: header.paused,
             field: rm_sim_world::FieldSnapshot {
-                bases: bases.0.into_iter().map(|base| base.0).collect(),
                 tick: header.tick,
                 time_ns,
-                runes,
-                outposts,
                 projectiles,
                 chassis,
                 hits: hits.0.into_iter().map(|hit| hit.0).collect(),
                 shots_fired: header.shots_fired,
                 hits_detected: header.hits_detected,
-                referee,
                 rmuc_2027: restore.as_ref().and_then(|rules| rules.rmuc_2027.clone()),
                 rmul_2027: restore.as_ref().and_then(|rules| rules.rmul_2027.clone()),
                 restore,
@@ -1043,9 +1027,9 @@ const MAX_ROTATION_SUBSTEPS: u64 = 32;
 /// tuple and its header, checked by `baseline_prediction_patches_the_typed_tree`.
 const HEADER_FIELD: usize = 0;
 const HEADER_TICK_FIELD: usize = 2;
-const CHASSIS_FIELD: usize = 5;
-const MOTION_FIELD: usize = 6;
-const PROJECTILES_FIELD: usize = 7;
+const CHASSIS_FIELD: usize = 4;
+const MOTION_FIELD: usize = 5;
+const PROJECTILES_FIELD: usize = 6;
 
 /// `n / d` rounded half away from zero, for `d > 0`.
 fn div_round(n: i128, d: i128) -> i128 {
@@ -1590,8 +1574,6 @@ mod tests {
                 runes: vec![],
                 rotor_direction: -1,
             }),
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();
@@ -1886,8 +1868,6 @@ mod tests {
         field.step(replay_ticks).unwrap();
         restored.step(replay_ticks).unwrap();
         let (host, replay) = (field.snapshot(), restored.snapshot());
-        assert_eq!(replay.runes, host.runes);
-        assert_eq!(replay.referee, host.referee);
         assert_eq!(replay.restore, host.restore);
     }
 

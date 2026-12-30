@@ -458,17 +458,13 @@ pub(crate) fn run_observed(
     totals.shot_results = state.shot_results.len();
     totals.shots_fired = state.field.shots_fired;
     let field = &state.field;
-    totals.section("bases", &field.bases);
     totals.section("tick", &field.tick);
     totals.section("time_ns", &field.time_ns);
-    totals.section("runes", &field.runes);
-    totals.section("outposts", &field.outposts);
     totals.section("projectiles", &field.projectiles);
     totals.section("chassis", &field.chassis);
     totals.section("hits", &field.hits);
     totals.section("shots_fired", &field.shots_fired);
     totals.section("hits_detected", &field.hits_detected);
-    totals.section("referee", &field.referee);
     totals.section("restore", &field.restore);
     totals.section("shot_results", &state.shot_results);
     totals
@@ -506,7 +502,7 @@ type Candidate = (&'static str, fn(&mut SimulationState));
 ///
 /// `state.restore` is never a removal candidate: it is hidden rule state that
 /// `Field::restore` needs, so a frame without it is not a frame this protocol
-/// can send. Rune, outpost and referee rows clear the view and its restore
+/// can send. The rules row clears the view and its restore
 /// together, and `state.clock` zeroes the tick with its time.
 pub(crate) fn ablation(
     compressor: &mut crate::binary_snapshot::Compressor,

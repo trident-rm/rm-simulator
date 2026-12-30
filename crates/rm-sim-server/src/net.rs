@@ -1751,8 +1751,6 @@ mod tests {
     fn clock_failure_is_reported_and_disconnects_clients() {
         let _serial = NATIVE_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let mut field = Field::new(&FieldConfig {
-            runes: Vec::new(),
-            outposts: Vec::new(),
             ..FieldConfig::default()
         })
         .unwrap();

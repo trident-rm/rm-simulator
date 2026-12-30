@@ -2,9 +2,7 @@
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
 //! Visual-only package parsing from caller-owned bytes, without filesystem I/O.
 //! This validates package identity and placements, not collision or match admission.
-use super::{
-    FLOOR_TOP_CAD_M, Manifest, arena_pose, parse_manifest, placement_pose, validate_identity,
-};
+use super::{Manifest, arena_pose, floor_top, parse_manifest, placement_pose, validate_identity};
 use anyhow::{Context, ensure};
 use rm_sim_physics::Pose;
 use sha2::{Digest, Sha256};
@@ -106,16 +104,8 @@ impl VisualPackage {
     pub fn from_manifests(arena: &[u8], equipment: &[u8]) -> anyhow::Result<Self> {
         let arena = parse_manifest(arena, "manifest.json")?;
         let equipment = parse_manifest(equipment, "equipment/manifest.json")?;
-        let season = validate_identity(&arena, &equipment)?;
-        ensure!(
-            season == rm_sim_gameplay::season::Season::Rm2027,
-            "browser visuals require a 2027 package"
-        );
-        let floor = arena.floor_top_source_z_m.unwrap_or(FLOOR_TOP_CAD_M);
-        ensure!(
-            (-3.0..=0.0).contains(&floor),
-            "invalid manifest floor height"
-        );
+        validate_identity(&arena, &equipment)?;
+        let floor = floor_top(&arena)?;
         let mut files = BTreeMap::<String, VisualAsset>::new();
         let mut add =
             |manifest: &Manifest, name: &str, prefix: &str, count: usize| -> anyhow::Result<()> {

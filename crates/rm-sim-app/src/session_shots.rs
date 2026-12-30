@@ -567,7 +567,6 @@ mod tests {
             pose: Pose::at([3., 0., 1.]),
             half_m: [0.045, 0.044],
         };
-        session.snapshot.referee = None;
         session.snapshot.rmuc_2027 = Some(State {
             game,
             config: Config {

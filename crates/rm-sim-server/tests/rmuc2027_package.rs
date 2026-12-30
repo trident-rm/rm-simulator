@@ -84,7 +84,6 @@ fn reviewed_field_has_live_motion_native_rules_and_restorable_authority() -> any
         initial_motion,
         field.dynamic_geometry_snapshot().into_triangles()
     );
-    assert!(checkpoint.referee.is_none());
     assert_eq!(
         checkpoint.rmuc_2027.as_ref().unwrap().game.phase,
         rm_sim_world::rmuc_2027::match_rules::Phase::Running

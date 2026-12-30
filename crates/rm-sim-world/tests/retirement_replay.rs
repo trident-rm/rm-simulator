@@ -87,8 +87,6 @@ fn arms() -> Vec<(&'static str, ProjectilePolicy)> {
 /// A bare field with a box to bounce off, under one arm's policy.
 fn field(policy: ProjectilePolicy) -> Field {
     let config = FieldConfig {
-        runes: Vec::new(),
-        outposts: Vec::new(),
         projectile_policy: policy,
         ..FieldConfig::default()
     };

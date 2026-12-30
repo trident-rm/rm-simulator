@@ -162,7 +162,6 @@ mod tests {
             Args::try_parse_from(["rm-sim-server", "--http", "none", "--no-chassis"]).unwrap();
         assert_eq!(args.host.http_address(), "none");
         assert!(args.no_chassis);
-        assert!(Args::try_parse_from(["rm-sim-server", "--big-rune", "--no-rune"]).is_err());
         assert_eq!(args.host.weapon(), WeaponConfig::default());
         assert!(Args::try_parse_from(["rm-sim-server", "--robot", "hero"]).is_err());
         let custom = Args::try_parse_from([

@@ -3,7 +3,7 @@
 //! The options a host accepts, and the values they derive.
 //!
 //! The headless `rm-sim-server` binary and the app's local-host path offer
-//! the same field, rune, weapon and chassis options, so they are declared once
+//! the same field, weapon and chassis options, so they are declared once
 //! here instead of once per binary. A binary that embeds [`HostArgs`] only has to
 //! decide how it presents them; the derivations ([`HostArgs::layout_options`],
 //! [`HostArgs::weapon`], [`HostArgs::weapon_limits`],
@@ -18,11 +18,11 @@
 use crate::layout::LayoutOptions;
 use crate::protocol::{BulletSpread, DEFAULT_HTTP_PORT, DEFAULT_PORT, WeaponConfig, WeaponLimits};
 use clap::Args;
-use rm_sim_world::{Caliber, RuneKind, Shot, outpost, projectile::ProjectilePolicy};
+use rm_sim_world::{Caliber, Shot, projectile::ProjectilePolicy};
 
 pub use crate::competition::Competition;
 
-/// Field, rune, weapon and chassis options shared by every host.
+/// Field, weapon and chassis options shared by every host.
 ///
 /// Both binaries that embed this struct expose each CLI field as a `--flag` with
 /// the same name, help text and default, so a command line written for one is
@@ -56,19 +56,10 @@ pub struct HostArgs {
     /// Directory holding the bound RMUC 2027 CAD (`manifest.json`, `*.glb`, `equipment/`).
     #[arg(long)]
     pub cad_assets: Option<std::path::PathBuf>,
-    /// Use the Big Rune sinusoidal motion and two-target groups instead of the Small Rune.
-    #[arg(long)]
-    pub big_rune: bool,
-    /// Omit the rune rules; the CAD rune stays static.
-    #[arg(long, conflicts_with = "big_rune")]
-    pub no_rune: bool,
     /// Keep spent projectiles until the four-second flight limit instead of
     /// retiring a ball that has rested slowly on scenery.
     #[arg(long)]
     pub no_projectile_retirement: bool,
-    /// Outpost rotor speed in rad/s; defaults to the section 5.5.1 value of 0.8π.
-    #[arg(long, default_value_t = outpost::DEFAULT_SPEED_RAD_S)]
-    pub outpost_speed_rad_s: f64,
     /// Open with the world clock paused.
     #[arg(long)]
     pub start_paused: bool,
@@ -118,8 +109,8 @@ pub struct HostArgs {
     /// Skip the field CAD collision proxies; only a flat floor at height zero and armor collide.
     #[arg(long)]
     pub no_field_collision: bool,
-    /// Run without a referee: the runes keep their training policy and the
-    /// referee match keys do nothing.
+    /// Run without a referee: no match rules, and the referee match keys do
+    /// nothing.
     #[arg(long)]
     pub no_referee: bool,
     /// Host the local simulation for other players on this address
@@ -245,15 +236,9 @@ impl HostArgs {
         }
     }
 
-    /// The field, rune, referee and projectile layout these options describe.
+    /// The field, referee and projectile layout these options describe.
     pub fn layout_options(&self) -> LayoutOptions {
         LayoutOptions {
-            rune: (!self.no_rune).then_some(if self.big_rune {
-                RuneKind::Big
-            } else {
-                RuneKind::Small
-            }),
-            outpost_speed_rad_s: self.outpost_speed_rad_s,
             terrain: !self.no_field_collision,
             referee: !self.no_referee,
             projectile_policy: if self.no_projectile_retirement {
@@ -336,9 +321,6 @@ mod tests {
         assert_eq!(host.weapon_limits(), WeaponLimits::default());
         assert_eq!(host.caliber(), Caliber::Mm17);
         let options = host.layout_options();
-        // A rune is on by default; `--no-rune` is what removes it.
-        assert_eq!(options.rune, Some(RuneKind::Small));
-        assert_eq!(options.outpost_speed_rad_s, outpost::DEFAULT_SPEED_RAD_S);
         assert!(options.terrain && options.referee);
     }
 
@@ -406,14 +388,11 @@ mod tests {
     }
 
     #[test]
-    fn rune_and_field_options_agree_between_binaries() {
-        assert!(parse(&["--big-rune", "--no-rune"]).is_err());
-        let host = parse(&["--no-rune", "--no-referee", "--no-field-collision"])
+    fn field_options_agree_between_binaries() {
+        let host = parse(&["--no-referee", "--no-field-collision"])
             .unwrap()
             .host;
         let options = host.layout_options();
-        assert!(options.rune.is_none() && !options.referee && !options.terrain);
-        let big = parse(&["--big-rune"]).unwrap().host.layout_options();
-        assert_eq!(big.rune, Some(RuneKind::Big));
+        assert!(!options.referee && !options.terrain);
     }
 }

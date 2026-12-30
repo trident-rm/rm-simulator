@@ -66,17 +66,12 @@ struct Trace {
     recovered_at_step: Option<u64>,
 }
 
-/// Build the field the way `--no-field-collision --no-rune --no-referee` does,
+/// Build the field the way `--no-field-collision --no-referee` does,
 /// so no CAD file is read and the chassis stands on the implicit floor.
 fn harness_args(predict: bool) -> Args {
     use clap::Parser;
-    let mut args = Args::try_parse_from([
-        "rm-simulator",
-        "--no-field-collision",
-        "--no-rune",
-        "--no-referee",
-    ])
-    .expect("harness arguments");
+    let mut args = Args::try_parse_from(["rm-simulator", "--no-field-collision", "--no-referee"])
+        .expect("harness arguments");
     args.no_prediction = !predict;
     args
 }
@@ -90,8 +85,6 @@ impl Trace {
         let simulation = Simulation::from_cad(
             &cad,
             &LayoutOptions {
-                rune: None,
-                outpost_speed_rad_s: 0.0,
                 terrain: false,
                 referee: false,
                 projectile_policy: Default::default(),

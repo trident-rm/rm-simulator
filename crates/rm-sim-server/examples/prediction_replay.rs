@@ -10,11 +10,9 @@ fn main() -> anyhow::Result<()> {
     let mut host = Simulation::from_cad(
         &cad,
         &LayoutOptions {
-            rune: None,
             terrain: true,
             referee: true,
             projectile_policy: Default::default(),
-            outpost_speed_rad_s: 0.0,
         },
         Some(ChassisConfig::default()),
         false,

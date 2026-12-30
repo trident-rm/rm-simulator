@@ -342,7 +342,7 @@ pub fn areas() -> Vec<Area> {
         }
     }
     // Source CAD Road card bodies 3791032 / 3791514 are on crowned surfaces
-    // near -0.13 / +0.05 m. Their height order reverses the old 2026 deck assumption.
+    // near -0.13 / +0.05 m. `road-low` is the lower card.
     for (id, v, z) in [("road-low", 875., -0.13), ("road-high", 905., 0.05)] {
         add(
             id,

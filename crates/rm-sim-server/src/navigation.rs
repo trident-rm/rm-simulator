@@ -339,8 +339,6 @@ mod tests {
     #[test]
     fn preparing_does_not_replan_against_a_future_translation() {
         let mut field = Field::new(&FieldConfig {
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();
@@ -401,8 +399,6 @@ mod tests {
     #[test]
     fn tunnel_follower_stows_aligns_crosses_and_reopens_with_actual_physics() {
         let mut field = Field::new(&FieldConfig {
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();
@@ -497,8 +493,6 @@ mod tests {
     #[test]
     fn follower_drives_actual_chassis_and_replans_for_new_obstacles() {
         let mut field = Field::new(&FieldConfig {
-            runes: vec![],
-            outposts: vec![],
             ..Default::default()
         })
         .unwrap();
