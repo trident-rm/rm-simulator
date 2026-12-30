@@ -235,7 +235,7 @@ heights for another chassis. The sensor carrier is the whole turret, so
 The turret is also level on a slope, where the real one leans with the chassis.
 
 `scripts/nav2027_drive.py` is the acceptance test. It starts its own headless match,
-sends three goals on flat ground, silences the planner during a fourth drive, and
+sends three goals on flat ground, rests 30 s at the last one, silences the planner during a fourth drive, and
 judges everything by the host's truth. A goal counts when the robot stood still for
 0.5 s within 3 s of `/nav/arrived`, because nav still corrects its place after that:
 

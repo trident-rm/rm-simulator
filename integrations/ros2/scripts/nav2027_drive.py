@@ -5,7 +5,7 @@
 
 scripts/with-nav.sh /path/to/nav-2027 python scripts/nav2027_drive.py [--gimbal-deg 90] [--team Blue]
 
-Three goals on flat ground, then a drive during which /cmd_vel falls silent. Starts and ends its
+Three goals on flat ground, 30 s of rest at the last, then a drive during which /cmd_vel falls silent. Starts and ends its
 own host and nav-2027, on loopback and a ROS domain of its own. Nav never sees the truth. This is
 a real-time test: run it on a quiet machine.
 """
@@ -37,6 +37,7 @@ MAX_COMMAND = 0.25  # s from the last /cmd_vel to the end of the drive command
 STILL, MOVING = 0.05, 0.7  # m/s
 STAND_NS = 500_000_000  # it stands when it was still for this long
 SETTLE = 3.0  # s for that once nav says that it arrived
+REST, MAX_DRIFT = 30.0, 0.05  # s and m, resting at a goal on the 2.2 degree floor
 
 
 class Truth:
@@ -252,6 +253,13 @@ def main():
                   error_m=round(away(goal), 3), speed_m_s=round(truth.last["speed"], 3))
         yaw = math.degrees(math.remainder(truth.last["aim"][0] - truth.last["yaw"], math.tau))
         results["gimbal"]["relative_yaw_after_deg"] = round(yaw, 2)
+
+        begin, rest = truth.last["at"], len(truth.samples)
+        spin(REST)
+        rested = truth.samples[rest:]
+        drift = max(math.dist(s["at"][:2], begin[:2]) for s in rested)
+        check("rest", drift <= MAX_DRIFT, seconds=REST, drift_m=round(drift, 4),
+              end_error_m=round(away(GOALS[-1]), 3), driven_share=round(sum(s["driven"] for s in rested) / len(rested), 2))
 
         send(CUT_GOAL)
         if not spin(15, lambda: truth.last["speed"] > MOVING):
