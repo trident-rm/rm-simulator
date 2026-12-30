@@ -294,7 +294,7 @@ from confirmed state, and samples separated positions inside the host's actual
 zone polygons. It uses `world` **`PlaceBot`** commands (the same ground lookup as
 pilot placement), real physics ticks and real RFID observations. Both field sides
 are checked for Base contest, two-second departure grace, capture and recovery;
-Central Highland checks the opposing-team latch, handover and physical Outpost
+Central Highland checks simultaneous activation, capture and physical Outpost
 transfer. Fortress checks historical-loss defense/cooling/reserve after Base
 repair, the three-minute enemy unlock, vulnerability and ten-second armor opening.
 Fortress samples favor its flat center so parked chassis do not slide off ramps.

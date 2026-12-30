@@ -126,29 +126,32 @@ def run(client, screenshots=None):
         step(6 * 128)
         check({f"/rmuc_2027/control/state/territories/{territory}/control": {"Temporary":enemy}})
         capture(f"{side.lower()}-base-captured")
+        # Temporary control outlives departure until the owner reactivates it.
         park(enemy)
         step(7 * 128)
+        check({f"/rmuc_2027/control/state/territories/{territory}/control": {"Temporary":enemy}})
+        place(side,b)
+        step(6 * 128)
         check({f"/rmuc_2027/control/state/territories/{territory}/control": {"Full":side}})
 
-    # Highland arbitration and same-round combat: defender arrives first,
-    # then attacker takes the latch after defender leaves and grace expires.
+    # Both teams activate the Highland at once, which pauses capture. The
+    # attacker captures after the defender leaves and grace expires.
     park("Red"); park("Blue"); start()
     a,b = positions(zone("Blue", "CentralHighland"))
     focus = [(x+y)/2 for x,y in zip(a,b)]
     place("Blue",a); step(16)
     place("Red",b); step(16)
-    state = check({"/rmuc_2027/highland_team/1":"Blue"})
-    index = next(i for i,r in enumerate(state["control_diagnostics"]) if r["id"] == ids["Red"])
-    check({f"/control_diagnostics/{index}/points/5/status":"HighlandHeld"})
-    capture("highland-held")
+    state = check({"/rmuc_2027/control/state/territories/1/progress_ns":0})
+    for index in range(len(state["control_diagnostics"])):
+        check({f"/control_diagnostics/{index}/points/5/status":"Active"})
+    capture("highland-contested")
     park("Blue"); step(7 * 128)
-    check({"/rmuc_2027/highland_team/1":"Red",
-           "/rmuc_2027/control/state/territories/1/control":{"Temporary":"Red"}})
+    check({"/rmuc_2027/control/state/territories/1/control":{"Temporary":"Red"}})
     # Keep the attacker in place and destroy the outpost to secure full control.
     world({"Referee":{"SetOutpostHp":{"outpost":1,"hp":0}}})
     check({"/rmuc_2027/control/state/territories/1/control":{"Full":"Red"},
            "/rmuc_2027/outpost_hp/1":500})
-    capture("highland-transferred")
+    capture("highland-captured")
 
     # Defending Fortress benefits use historical Base loss after a repair.
     park("Red"); park("Blue"); start()

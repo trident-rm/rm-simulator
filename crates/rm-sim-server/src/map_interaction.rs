@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 hxyulin <hxyulin@proton.me>
-//! Typed map intents corresponding to 2026 communication §1.3.1/Table 1-35 (0x0303).
+//! Typed map intents corresponding to 2027 communication protocol V1.0.0 §1.3.1/Table 1-35 (0x0303).
 //! Also models MapClickCmd/MapClickInfo (§§2.2.17–2.2.18) marker and recipient selection.
 //! Positions remain simulator world FLU metres; this is not a referee serial frame.
 use rm_sim_world::Team;
@@ -99,13 +99,13 @@ pub struct Event {
     pub team: Team,
     /// Host-derived information source category.
     pub source: Source,
-    /// 2026 Appendix II player-client id when defined; absent for the simulator Sentry seat and 2027 identities.
+    /// Appendix II player-client id when defined; absent for the simulator Sentry seat.
     pub source_id: Option<u16>,
     /// Original request in simulator coordinates/identities.
     pub interaction: Interaction,
     /// Own-team chassis ids resolved when accepted; empty for a not-yet-deployed Sentry.
     pub recipients: Vec<u32>,
-    /// Opponent's Appendix II robot id (1–9 or 101–109), absent for coordinate targets or an unbound 2027 wire identity.
+    /// Opponent's Appendix II robot id (1–9 or 101–109), absent for coordinate targets.
     pub opponent_robot_id: Option<u8>,
     /// Simulation time of acceptance in nanoseconds; cooldowns use the host transport clock.
     pub time_ns: u64,

@@ -9,8 +9,8 @@ rules-presentation Q&A is audited against its own V1.0.0 baseline below.
 This is a reference for implementation, not a claim that the simulator
 implements the full 2027 season. The [control component](gameplay.md#rmuc-2027-control-component) now drives a
 [source-bound RMUC 2027 control/structure subset](rmuc2027-field.md#enable-the-live-controlstructure-subset)
-in every build. Historical 2026 kernels are documented in [referee rules](referee-rules.md) and [gameplay](gameplay.md); they do not select the active runtime.
-[Runtime admission](seasons.md) describes the 2027 application and 2026 archive.
+in every build.
+[Runtime admission](seasons.md) lists the supported competitions.
 
 The largest changes are the merger of Hero and Engineer into 重装机器人,
 adaptive armor, outpost ownership and battlefield control, assembly-driven
@@ -217,9 +217,8 @@ into test expectations; use the stated event model and actual future thresholds.
 
 The repository already has a useful pattern:
 
-- [Referee rules](referee-rules.md): implemented live rules, source citations,
-  simulator overrides and assumptions. Baseline: RMUC 2026 V2.1.0, with a limited
-  V2.2.0 update for base damage.
+- `docs/referee-rules.md` at Git tag `rm2026-final`: the former live rules.
+  Baseline: RMUC 2026 V2.1.0, with a limited V2.2.0 update for base damage.
 - [Gameplay](gameplay.md): standalone engine coverage, integration boundaries,
   and ambiguities. It must not become a mixture of 2026 and 2027 requirements.
 - [Robot equipment](robot-equipment.md): current modeled robot geometry and

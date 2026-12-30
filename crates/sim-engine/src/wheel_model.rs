@@ -175,8 +175,8 @@ impl WheelDriveScratch {
             let mut copper_w = 0.0;
             for (index, (wheel, motor)) in wheels.iter().zip(motors.iter_mut()).enumerate() {
                 let speed = wheel.angular_velocity_rad_s * ratio;
-                let requested_force = torques.map_or_else(
-                    || 4.0 * config.slip_stiffness_n_s_m * (wheel.target_m_s - speed),
+                let requested_force = torques.map_or(
+                    4.0 * config.slip_stiffness_n_s_m * (wheel.target_m_s - speed),
                     |torques| torques[index] / ratio,
                 );
                 let limit = config.wheel_stall_force_n

@@ -228,7 +228,7 @@ not a refactor.
   "which screen is up". The HUD is not a screen: its panels and display
   preferences are independent flags on `HudState`, and its entities are spawned
   once and mutated from simulation data.
-- **Map intent boundary.** `server::map_interaction` models 2026 §1.3.1 and
+- **Map intent boundary.** `server::map_interaction` models the 2027 protocol §1.3.1 and
   MapClickCmd recipient/marker intent. The host derives source/team and routes
   bounded numbered events; this is not a Sentry controller or world rule state.
   Transport-clock rate limits continue while paused. World FLU/chassis identities

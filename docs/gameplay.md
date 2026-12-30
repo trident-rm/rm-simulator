@@ -181,7 +181,7 @@ The prototype treats Start as instantaneous core positioning and Finish as all
 required manipulation, including both level-four cores. **Every difficulty uses
 45 seconds**, with completion strictly before the deadline. The manual specifies
 45 seconds only for level four; the lower-difficulty limit is a simulator policy.
-Pause freezes the timer; SkipTo ages it normally. There is no physical Heavy,
+Pause freezes the timer. There is no physical Heavy,
 RFID, attachment, paired-step, recovery or invincibility requirement in this mode.
 
 Successful attempts grant Table 5-13 recurring income, Infantry caps and strongest

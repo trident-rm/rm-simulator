@@ -121,7 +121,8 @@ use serde::{Deserialize, Serialize};
 /// Version 82 adds leased Sentry head sweep and chassis counter-rotation.
 /// Version 83 identifies the host competition even without a match referee.
 /// Version 84 carries force-limited supply Unit mounts and withdrawal state.
-pub const PROTOCOL_VERSION: u32 = 84;
+/// Version 85 drops the 2026 snapshot fields and commands and carries V1.1.0 rule state.
+pub const PROTOCOL_VERSION: u32 = 85;
 
 /// Explains incompatible host and client wire versions and how to resolve them.
 ///
@@ -604,6 +605,14 @@ impl Robot {
             Robot::Engineer => 2,
             Robot::Sentry => 7,
             Robot::Drone => 6,
+        }
+    }
+    /// 2027 communication protocol Appendix II robot id on the Red side; Blue adds 100.
+    /// Unlike [`Self::number`], the Heavy is 1 because id 2 is reserved.
+    pub fn referee_number(self) -> u8 {
+        match self {
+            Robot::Engineer => 1,
+            other => other.number(),
         }
     }
     /// Its default chassis preset before a supported explicit choice is applied.

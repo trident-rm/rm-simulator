@@ -1009,25 +1009,19 @@ impl Owner {
                 .iter()
                 .find(|c| c.id == id && c.team != team)
                 .ok_or("target is not a deployed opponent")?;
-            let legacy_id = Some(
-                self.simulation
-                    .robot(id)
-                    .ok_or("opponent has no competition robot identity")?
-                    .number()
-                    + if target.team == Team::Blue { 100 } else { 0 },
-            );
-            if self.simulation.field().rmuc_2027().is_some() {
-                None
-            } else {
-                legacy_id
-            }
+            let number = self
+                .simulation
+                .robot(id)
+                .ok_or("opponent has no competition robot identity")?
+                .referee_number();
+            Some(number + if target.team == Team::Blue { 100 } else { 0 })
         } else {
             None
         };
-        let source_id = if robot == Robot::Sentry || self.simulation.field().rmuc_2027().is_some() {
+        let source_id = if robot == Robot::Sentry {
             None
         } else {
-            Some(0x100 + u16::from(robot.number()) + if team == Team::Blue { 100 } else { 0 })
+            Some(0x100 + u16::from(robot.referee_number()) + if team == Team::Blue { 100 } else { 0 })
         };
         if self.next_map_interaction == u64::MAX {
             return Err("map event id exhausted".into());
