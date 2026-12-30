@@ -149,6 +149,21 @@ pub struct Args {
     #[cfg(all(feature = "vision-loopback", unix))]
     #[arg(long, value_name = "DIR")]
     pub vision_export: Option<std::path::PathBuf>,
+    /// Emulate the gimbal board on `link.sock` beside the exported frames and
+    /// let the vision program steer. Never fires.
+    #[cfg(all(feature = "vision-loopback", unix))]
+    #[arg(long, requires = "vision_export")]
+    pub vision_link: bool,
+    /// Sweep the gimbal this many seconds after the vision program connects,
+    /// then hand it the aim.
+    #[cfg(all(feature = "vision-loopback", unix))]
+    #[arg(long, value_name = "S", default_value_t = 0, requires = "vision_link")]
+    pub vision_sweep_s: u32,
+    /// Write simulator truth as JSON lines for evaluation. The vision program
+    /// never receives it.
+    #[cfg(all(feature = "vision-loopback", unix))]
+    #[arg(long, value_name = "FILE", requires = "vision_link")]
+    pub vision_truth: Option<std::path::PathBuf>,
     /// Window presentation; headless still renders on the GPU.
     #[arg(long, value_enum, default_value_t = WindowMode::Normal)]
     pub window_mode: WindowMode,

@@ -338,6 +338,19 @@ pub(crate) fn run_with_args(mut args: crate::args::Args) -> AppExit {
                 return AppExit::error();
             }
         }
+        if args.vision_link {
+            let sweep = std::time::Duration::from_secs(args.vision_sweep_s.into());
+            match crate::vision_link::start(directory, sweep, args.vision_truth.as_deref()) {
+                Ok(link) => {
+                    app.insert_resource(link)
+                        .add_plugins(crate::vision_link::VisionLinkPlugin);
+                }
+                Err(error) => {
+                    eprintln!("cannot start vision link: {error:#}");
+                    return AppExit::error();
+                }
+            }
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(crate::video_capture::VideoCapturePlugin);

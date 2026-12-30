@@ -54,3 +54,43 @@ One-minute release runs on an Apple Silicon Mac, with one enemy in view:
 
 The image has no exposure time, motion blur, sensor noise or lens distortion.
 It uses the game's exposure, tone mapping and bloom.
+
+## Gimbal board
+
+`--vision-link` adds `link.sock`, which emulates the gimbal board of the
+vision-2027 program. It speaks that program's link protocol 4.3 to one client at
+a time. Each packet follows one length byte.
+
+- IMU and gimbal samples carry exact 1 ms stamps on the board clock. They
+  interpolate the drawn poses and leave about 20 ms late, so they never
+  extrapolate. Keep the frame rate above 60 FPS.
+- Robot status reports your team, the weapon's muzzle speed and the mode.
+- Accepted aim replaces the pilot's aim and reaches the host as ordinary input,
+  so the host still checks ownership and limits. The gimbal holds its last aim
+  once a command is 50 ms old.
+- Fire requests are counted and ignored.
+
+`--vision-sweep-s S` sweeps the gimbal for S seconds in idle mode after the
+vision program connects, then asks it to aim. `--vision-truth FILE` writes
+simulator truth for scoring. The vision program never receives it.
+
+vision-2027 needs its `--external DIR` option, which replaces the camera and the
+USB board with these sockets. Start the simulator and wait for the match to
+load. Copy the program's `config/example.toml` into the export directory, then
+set `capture_latency_ms = 0.0` and `muzzle_offset_m = [0.35, 0.0, 0.0]`, and
+make the model paths absolute.
+
+```sh
+rm-simulator --play --window-mode headless --headless-fps 120 --no-referee \
+  --vision-export /tmp/vision --vision-link --vision-sweep-s 20
+vision /tmp/vision/robot.toml --external /tmp/vision \
+  --detector yolo_0526 --tracker ekf
+```
+
+Differences from a real robot:
+
+- Frames arrive about 27 ms after their pose. A real camera takes about 5 ms.
+- IMU samples have no noise, bias or clock drift. Motor torque is always zero.
+- The simulator draws the two light bars of a small plate 130 mm apart, and
+  vision-2027 assumes 135 mm. It therefore overestimates range by about 3%.
+- Other robots are drawn slightly in the past, so moving targets lag.

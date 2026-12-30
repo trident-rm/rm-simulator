@@ -21,6 +21,9 @@ joined with `--connect` takes those from the server.
 | `--referee-link [ADDR]` | With the `referee-link` feature, serve the custom-client referee protocol over MQTT, default `127.0.0.1:3333`; see [referee link](referee-link.md) |
 | `--referee-video [ADDR]` | With the `referee-link` feature, send the pilot's view as HEVC over UDP, default `127.0.0.1:3334`; needs `ffmpeg` with libx265; see [referee link](referee-link.md) |
 | `--vision-export DIR` | With the `vision-loopback` feature on Unix, export 1440 x 1080 gimbal camera frames, calibration and poses to local sockets in this directory; see [vision loopback](vision-loopback.md) |
+| `--vision-link` | With `--vision-export`, emulate the gimbal board so an external vision program can steer your gimbal; it can never fire; see [vision loopback](vision-loopback.md#gimbal-board) |
+| `--vision-sweep-s S` | With `--vision-link`, sweep the gimbal for S seconds before handing over the aim, default 0 |
+| `--vision-truth FILE` | With `--vision-link`, write simulator truth as JSON lines for evaluation |
 | `--window-mode normal\|unfocused\|headless` | Normal visible window, visible without requesting focus, or GPU rendering without an OS window |
 | `--robot hero\|engineer\|infantry-3\|infantry-4\|infantry-5\|sentry\|drone` | Robot you drive on any host. Hero fires 42 mm; Infantry (default), Sentry and Drone fire 17 mm. Engineer has a fixed decorative arm; Drone flies at fixed altitude. Engineer has no launcher |
 | `--chassis auto\|omni\|balance\|mecanum\|flight\|tunnel-omni` | Default `auto`: Infantry/Sentry use omni, Hero/Engineer use mecanum; Drone uses fixed-altitude flight. Infantry also offers balance (two wheels, mock balance assist and jump). Sentry also offers `tunnel-omni` (verified EGA package required); explicit `omni` retains the standard model. Incompatible choices are rejected |

@@ -32,6 +32,7 @@ source file.
 | Nearest-hit queries and ideal LiDAR | `docs/navigation-sensors.md` |
 | Optional ROS 2 / Livox publishing and Pixi environment | `integrations/ros2/README.md` |
 | Referee serial/custom-client DTOs, mocks and compatibility link | `docs/referee-link.md` |
+| Optional camera export and gimbal board for an external vision program | `docs/vision-loopback.md` |
 | Licensing and third-party provenance | `NOTICE.md` |
 | Every guide, indexed | `docs/README.md` |
 

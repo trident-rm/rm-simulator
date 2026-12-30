@@ -14,7 +14,8 @@
 
 - Add the optional `vision-loopback` feature. `--vision-export DIR` sends gimbal
   camera frames with calibration, simulation time and the drawn gimbal pose to a
-  vision program on the same machine. See
+  vision program on the same machine. `--vision-link` emulates the gimbal board,
+  so vision-2027 can steer your gimbal. It can never fire. See
   [docs/vision-loopback.md](docs/vision-loopback.md).
 
 - Remove the remaining RMUC 2026 support. Field manifests must declare season

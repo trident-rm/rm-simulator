@@ -34,6 +34,11 @@ local implementation, not ownership of the official protocol. Source identity,
 section references and interpretation differences are recorded in
 [the referee data guide](docs/referee-link.md).
 
+The gimbal board packet layouts and test vectors in
+`crates/rm-sim-app/src/vision_link.rs` were copied from the `vision-link` crate of
+the team's `vision-2027` repository (MIT OR Apache-2.0), revision
+`c1b534590927cc0157951bee07c98ea5e3a18c69`.
+
 The `CustomMsg.msg` and `CustomPoint.msg` definitions in
 `integrations/ros2/interfaces/livox_ros_driver2/msg/` come from
 [Livox-SDK/livox_ros_driver2](https://github.com/Livox-SDK/livox_ros_driver2/tree/21445540f0d100dc86a7e6df312dd70bbdb4afdf),

@@ -48,6 +48,8 @@ mod ui_theme;
 mod video_capture;
 #[cfg(all(feature = "vision-loopback", unix))]
 mod vision_export;
+#[cfg(all(feature = "vision-loopback", unix))]
+mod vision_link;
 mod zone_debug;
 
 #[cfg(target_arch = "wasm32")]
