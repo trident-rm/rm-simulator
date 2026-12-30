@@ -48,8 +48,22 @@ wheel state and returns mean motor allocation and consumed power. Its reused
 motor slices, torque envelopes, wheel inertia, slip law, non-regenerative power
 accounting and angle wrapping are preserved. `suspension_load_n` and
 `roller_force_n` supply the spring/damper/bump-stop and free-roller equations.
+
+Slip drag alone cannot hold a load at rest. The optional `scratch.holds` buffer
+therefore gives each wheel a static rolling reaction in N. The tread carries it
+without slip and the motor adds the matching torque. `static_friction_n` fades the
+reaction out as slip drag approaches the grip limit. Stall force, grip and the
+power budget still bound the result. Leave the buffer empty for a moving wheel;
+direct axis torques ignore it.
 Inputs must satisfy the documented finite/positive parameter and length contracts;
 this low-level API does not replace session command validation.
+
+The chassis adapter fills `holds` only while a powered chassis has a zero velocity
+command. Every solver slice, it finds the contact forces that balance the weight
+and suspension forces along the ground, and shares them between treads and rollers
+in proportion to their friction limits. The reaction depends only on the current
+pose and contacts, so checkpoints carry no extra state. Pushes from other bodies
+are not part of it: slip drag resists those, so a steady push still moves the robot.
 
 The backend adapter still owns query filtering and contact acceptance, wheel
 geometry and moving-hub velocity, contact frames and point velocities. It computes
@@ -62,7 +76,7 @@ It applies rolling forces first, then each wheel's roller and suspension forces
 at the original points and in the original order before advancing the solver.
 It copies traction into contact records; the model updates contact slip.
 
-The three existing contact/traction/motor vectors retain their capacities. Initial
+The contact/hold/traction/motor vectors retain their capacities. Initial
 use or a new largest wheel count can allocate; fixed-topology calls allocate
 nothing in the model after warmup. No per-wheel copy or additional wheel-state
 buffer is introduced. Parameters are a small stack record, not a cloned chassis

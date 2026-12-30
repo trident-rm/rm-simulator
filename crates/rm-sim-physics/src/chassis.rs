@@ -348,6 +348,8 @@ mod climbing_tests;
 #[cfg(test)]
 mod folding_tests;
 #[cfg(test)]
+mod slope_tests;
+#[cfg(test)]
 mod team_cad_tests;
 #[cfg(test)]
 mod tests;

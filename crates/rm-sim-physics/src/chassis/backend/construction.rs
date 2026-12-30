@@ -74,6 +74,7 @@ impl Chassis {
             armor,
             forces: Vec::with_capacity(geometry.len() * 2),
             drive_forces: Vec::with_capacity(geometry.len()),
+            holds: Vec::new(),
             wheel_drive: WheelDriveScratch::default(),
             geometry,
             wheels,

@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     Pose,
     projectile::FRICTION,
-    wheel_model::{WheelDriveScratch, WheelModel, WheelState},
+    wheel_model::{WheelDriveScratch, WheelModel, WheelState, static_friction_n},
 };
 use rapier3d_f64::prelude::*;
 
@@ -64,6 +64,8 @@ pub(crate) struct Chassis {
     /// Reused each tick; collect forces before mutably borrowing the body.
     forces: Vec<(Vector, Vector)>,
     drive_forces: Vec<(Vector, Vector)>,
+    /// Supporting contacts while standing still, rebuilt each solver slice.
+    holds: Vec<dynamics::HoldContact>,
     /// Per-wheel contacts and motor integration buffers reused across solver slices.
     wheel_drive: WheelDriveScratch,
     command: ChassisCommand,

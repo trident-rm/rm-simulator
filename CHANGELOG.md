@@ -7,6 +7,11 @@
 - Resize the adaptive armor area in real time from both teams' launches and
   hits, as official Q&A #50 answers. Only the center stays fixed after a choice.
 
+- Hold a robot with a zero drive command in place on slopes. The tyres now have
+  static friction and the wheel motors carry the load, up to the grip, stall and
+  power limits. Robots used to creep downhill at 15 to 40 mm/s on a 2.2 degree
+  floor. Defeated, unpowered and direct-torque robots still roll.
+
 - Remove the remaining RMUC 2026 support. Field manifests must declare season
   `2027` and `floor_top_source_z_m`. Drop `--big-rune`, `--no-rune`,
   `--outpost-speed-rad-s`, `--rune-flash-hz` and `--rune-flashes`, which had no
@@ -561,7 +566,6 @@
 
 - Pin the standalone mid360-sim nominal profile, replacing copied table-fit
   coefficients without adding ROS dependencies to physics.
-
 
 - Keep local pilot owner anchors at 4 ms while encoding world checkpoints at
   32 ms, preserving pending world updates and reliable queue barriers. Share

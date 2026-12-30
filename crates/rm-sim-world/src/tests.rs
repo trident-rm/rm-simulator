@@ -767,3 +767,59 @@ fn chassis_stops_against_a_wall_and_rejects_bad_placements() {
         Err(FieldError::Chassis(_))
     ));
 }
+#[test]
+fn slope_hold_survives_tick_partitioning_and_field_restore() {
+    // A robot with a zero command on a plane rising 5 degrees towards +x.
+    let slope_rad = 5_f64.to_radians();
+    let config = ChassisConfig::default();
+    let height_m = config.rest_height_m();
+    let placement = ChassisPlacement {
+        config,
+        spawn: Pose {
+            translation_m: [-slope_rad.sin() * height_m, 0., slope_rad.cos() * height_m],
+            rotation_wxyz: [(slope_rad / 2.).cos(), 0., -(slope_rad / 2.).sin(), 0.],
+        },
+        team: Team::Red,
+        kind: RobotKind::Infantry,
+        performance: None,
+    };
+    let field = || {
+        let mut field = Field::new(&FieldConfig::default()).unwrap();
+        field.remove_catch_floor();
+        let rise = 10. * slope_rad.tan();
+        field
+            .add_static_mesh(
+                vec![
+                    [-10., -10., -rise],
+                    [10., -10., rise],
+                    [10., 10., rise],
+                    [-10., 10., -rise],
+                ],
+                vec![[0, 1, 2], [0, 2, 3]],
+            )
+            .unwrap();
+        field.add_chassis(&placement).unwrap();
+        field
+    };
+    let (mut whole, mut parts) = (field(), field());
+    whole.step(400).unwrap();
+    parts.step(151).unwrap();
+    parts.step(249).unwrap();
+    assert_eq!(whole.snapshot(), parts.snapshot());
+    let checkpoint = whole.snapshot();
+    let mut restored = Field::restore(
+        &checkpoint,
+        &whole.static_geometry_snapshot(),
+        whole.floor_height_m(),
+    )
+    .unwrap();
+    whole.step(640).unwrap();
+    restored.step(640).unwrap();
+    assert_eq!(whole.snapshot(), restored.snapshot());
+    let [start, end] = [&checkpoint, &whole.snapshot()].map(|s| s.chassis[0].pose.translation_m);
+    let drift_m = (0..3)
+        .map(|axis| (end[axis] - start[axis]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!(drift_m < 0.001, "{drift_m} m");
+}

@@ -86,6 +86,31 @@ impl WheelModel {
     }
 }
 
+/// Contact force in N from slip drag plus a static friction reaction, both in N.
+///
+/// `hold_n` is the force the contact must carry to keep its load at rest. It is
+/// fully available without slip and fades out linearly as `drag_n` approaches the
+/// friction limit `grip_n`, where only sliding friction remains. Drag in the same
+/// direction as the reaction therefore never lowers the total below the smaller of
+/// `hold_n` and `grip_n`, so a load within the limit always decelerates to rest.
+/// The result never exceeds `grip_n`, which must be nonnegative.
+///
+/// ```
+/// use sim_engine::wheel_model::static_friction_n;
+/// assert_eq!(static_friction_n(0., 6., 10.), 6.); // At rest: the whole reaction.
+/// assert_eq!(static_friction_n(5., 6., 10.), 8.); // Creeping: more than the load.
+/// assert_eq!(static_friction_n(0., 60., 10.), 10.); // Overloaded: slides at the limit.
+/// assert_eq!(static_friction_n(-20., 6., 10.), -10.); // Sliding: drag only.
+/// ```
+pub fn static_friction_n(drag_n: f64, hold_n: f64, grip_n: f64) -> f64 {
+    let drag = drag_n.clamp(-grip_n, grip_n);
+    if hold_n == 0.0 || grip_n <= 0.0 {
+        return drag;
+    }
+    let share = 1.0 - drag.abs() / grip_n;
+    (drag + share * hold_n.clamp(-grip_n, grip_n)).clamp(-grip_n, grip_n)
+}
+
 /// Ground contact of one wheel at the end of a tick.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WheelContact {
@@ -125,6 +150,12 @@ pub struct WheelDriveScratch {
     /// One (rolling ground speed in m/s, available grip in N) per wheel.
     /// The adapter replaces these each solver slice; (0, 0) denotes no contact.
     pub contacts: Vec<(f64, f64)>,
+    /// Static rolling reaction in N per wheel that keeps the body at rest, or empty
+    /// when the drive is not holding. The tread carries it without slip and the
+    /// motor adds the matching torque, as a speed loop with integral action would.
+    /// Grip, stall force and the power budget still bound both. Ignored with
+    /// direct axis torques. The adapter replaces these each solver slice.
+    pub holds: Vec<f64>,
     /// Mean rolling traction in N, in wheel order, replaced by each integration.
     pub forces: Vec<f64>,
     motors: Vec<f64>,
@@ -137,6 +168,7 @@ impl WheelDriveScratch {
     /// Inputs must be finite, dt_s positive, budget_w nonnegative, and model
     /// parameters physically valid (positive radii/inertia/stall force/speed).
     /// Contacts and optional axis torques in N m must have one entry per wheel.
+    /// Nonempty `holds` must also have one entry per wheel.
     /// `forces` is resized to that count. Ground grip must be nonnegative.
     /// `None` selects velocity tracking; `Some` bypasses that controller only.
     /// The adapter admits defeat/actuation/power limits before calling, resets
@@ -154,6 +186,9 @@ impl WheelDriveScratch {
         if let Some(torques) = torques {
             assert_eq!(torques.len(), wheels.len());
         }
+        let holds: &[f64] = if torques.is_some() { &[] } else { &self.holds };
+        assert!(holds.is_empty() || holds.len() == wheels.len());
+        let hold = |index: usize| holds.get(index).copied().unwrap_or(0.0);
         let contacts = &self.contacts;
         let ratio = config.wheel_radius_m
             / if config.mecanum {
@@ -176,7 +211,7 @@ impl WheelDriveScratch {
             for (index, (wheel, motor)) in wheels.iter().zip(motors.iter_mut()).enumerate() {
                 let speed = wheel.angular_velocity_rad_s * ratio;
                 let requested_force = torques.map_or(
-                    4.0 * config.slip_stiffness_n_s_m * (wheel.target_m_s - speed),
+                    4.0 * config.slip_stiffness_n_s_m * (wheel.target_m_s - speed) + hold(index),
                     |torques| torques[index] / ratio,
                 );
                 let limit = config.wheel_stall_force_n
@@ -193,15 +228,16 @@ impl WheelDriveScratch {
             let scale = drive_power_scale(mechanical_w, copper_w, budget_w);
             average_scale += scale / f64::from(slices);
             power_w += (mechanical_w * scale + copper_w * scale * scale) / f64::from(slices);
-            for (((wheel, &motor), &(ground_speed, grip)), force) in wheels
+            for (index, (((wheel, &motor), &(ground_speed, grip)), force)) in wheels
                 .iter_mut()
                 .zip(motors.iter())
                 .zip(contacts)
                 .zip(forces.iter_mut())
+                .enumerate()
             {
                 let speed = wheel.angular_velocity_rad_s * ratio;
-                let traction =
-                    (config.slip_stiffness_n_s_m * (speed - ground_speed)).clamp(-grip, grip);
+                let drag = config.slip_stiffness_n_s_m * (speed - ground_speed);
+                let traction = static_friction_n(drag, hold(index), grip);
                 // Tyre reaction resists the motor even when the body cannot move.
                 wheel.angular_velocity_rad_s +=
                     (motor * scale - traction) * ratio / config.wheel_inertia_kg_m2 * dt;
@@ -332,6 +368,30 @@ mod tests {
         assert_eq!(model.roller_force_n(-2., 30.), 3.);
         assert_eq!(model.roller_force_n(0.01, 30.), -1.);
         assert_eq!(model.roller_force_n(2., 0.), 0.);
+    }
+
+    #[test]
+    fn held_wheel_carries_its_load_without_slip_only_within_motor_and_grip_limits() {
+        let run = |hold: f64, grip: f64, budget_w: f64, torques: Option<&[f64]>| {
+            let mut wheels = [WheelState::default()];
+            let mut scratch = WheelDriveScratch::default();
+            scratch.contacts.push((0., grip));
+            scratch.holds.push(hold);
+            for _ in 0..1000 {
+                scratch.integrate(&model(), &mut wheels, 0.002, budget_w, torques);
+            }
+            (scratch.forces[0], wheels[0].angular_velocity_rad_s)
+        };
+        assert_eq!(run(6., 10., 40., None), (6., 0.));
+        // Beyond grip the tread force stops at the limit.
+        assert!((run(15., 10., 40., None).0 - 10.).abs() < 1e-9);
+        // Beyond the 20 N stall force the wheel is driven back.
+        let (force, speed) = run(30., 50., 40., None);
+        assert!((force - 20.).abs() < 1e-6 && speed < 0.);
+        // Without motor power the wheel rolls away until the tread force vanishes.
+        assert!(run(6., 10., 0., None).0.abs() < 1e-6);
+        // A direct torque request gains no hold.
+        assert_eq!(run(6., 10., 40., Some(&[0.])), (0., 0.));
     }
 
     #[test]

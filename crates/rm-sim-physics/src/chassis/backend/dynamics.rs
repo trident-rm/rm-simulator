@@ -88,9 +88,24 @@ impl Chassis {
                 Group::ALL & !Group::GROUP_2,
                 InteractionTestMode::And,
             ));
+        let budget = if self.defeated || self.actuation_cut {
+            0.
+        } else {
+            self.drive_budget_w.min(cfg.dynamics.drive_power_w)
+        };
+        // Only motors that are powered and told to stand still hold a load.
+        let holding = budget > 0.
+            && self.drive_control == DriveControl::BodyVelocity
+            && [
+                command.forward_m_s,
+                command.left_m_s,
+                command.yaw_rate_rad_s,
+            ] == [0.; 3];
         self.forces.clear();
         self.drive_forces.clear();
+        self.holds.clear();
         self.wheel_drive.contacts.clear();
+        self.wheel_drive.holds.clear();
         for (wheel, geometry) in self.wheels.iter_mut().zip(&self.geometry) {
             let hub = pose.transform_point(geometry.hub_m);
             let axle = pose.rotation * geometry.axle;
@@ -140,6 +155,18 @@ impl Chassis {
             let grip = model.drive_friction * load;
             self.wheel_drive.contacts.push((roll_speed, grip));
             let roller = model.roller_force_n(roller_speed, load);
+            if holding {
+                self.holds.push(HoldContact {
+                    wheel: self.drive_forces.len(),
+                    roller_force: self.forces.len(),
+                    point,
+                    normal,
+                    roll_dir,
+                    roller_dir,
+                    grip_n: grip,
+                    roller_grip_n: model.roller_friction * load,
+                });
+            }
             self.drive_forces.push((roll_dir, point));
             self.forces.push((roller_dir * roller, point));
             self.forces.push((up * load, hub));
@@ -151,15 +178,21 @@ impl Chassis {
                 drive_force_n: 0.0,
             });
         }
+        if holding {
+            let weight = world.gravity * world.bodies[self.body].mass();
+            self.wheel_drive.holds.resize(self.wheels.len(), 0.);
+            hold_load(
+                &self.holds,
+                &mut self.forces,
+                &mut self.wheel_drive.holds,
+                weight,
+                com,
+            );
+        }
         let body = &mut world.bodies[self.body];
         // Forces and torques are separate accumulators; both must be cleared.
         body.reset_forces(false);
         body.reset_torques(false);
-        let budget = if self.defeated || self.actuation_cut {
-            0.
-        } else {
-            self.drive_budget_w.min(cfg.dynamics.drive_power_w)
-        };
         let torques = match &self.drive_control {
             DriveControl::WheelTorques(torques) if !self.defeated && !self.actuation_cut => {
                 Some(torques)
@@ -231,4 +264,84 @@ impl Chassis {
             body.add_force_at_point(force, point, true);
         }
     }
+}
+
+/// Static friction reaction of a chassis told to stand still.
+///
+/// Finds the contact forces that balance the weight and suspension forces along
+/// the ground, including their yaw moment about the centre of mass `com`. Rolling
+/// reactions go to `wheel_holds_n`; roller forces are updated in `forces`. Each
+/// tread and roller carries a share in proportion to its own friction limit, so
+/// all of them reach their limits together. Depends only on this slice's pose
+/// and contacts, so there is no state to restore. Forces from other bodies are
+/// not known here; the ordinary slip drag resists those.
+fn hold_load(
+    contacts: &[HoldContact],
+    forces: &mut [(Vector, Vector)],
+    wheel_holds_n: &mut [f64],
+    weight: Vector,
+    com: Vector,
+) {
+    let normal = contacts
+        .iter()
+        .map(|hold| hold.normal * hold.grip_n)
+        .sum::<Vector>()
+        .normalize_or_zero();
+    if normal == Vector::ZERO {
+        return;
+    }
+    // Ground-plane force plus yaw moment, packed into one vector.
+    let planar = |force: Vector, point: Vector| {
+        force - normal * force.dot(normal) + normal * (point - com).cross(force).dot(normal)
+    };
+    let mut load = planar(weight, com);
+    for hold in contacts {
+        let (suspension, hub) = forces[hold.roller_force + 1];
+        load += planar(suspension, hub);
+    }
+    // Weighted least squares: response * multiplier = -load.
+    let mut response = Matrix::ZERO;
+    for hold in contacts {
+        for (direction, limit) in [
+            (hold.roll_dir, hold.grip_n),
+            (hold.roller_dir, hold.roller_grip_n),
+        ] {
+            let column = planar(direction, hold.point);
+            response +=
+                Matrix::from_cols(column * column.x, column * column.y, column * column.z) * limit;
+        }
+    }
+    // A slight damping keeps one- and two-wheel support solvable.
+    let trace = response.x_axis.x + response.y_axis.y + response.z_axis.z;
+    response += Matrix::from_diagonal(Vector::splat(trace * 1e-6));
+    let multiplier = response.inverse() * -load;
+    if !multiplier.is_finite() {
+        return;
+    }
+    for hold in contacts {
+        let share = |direction| planar(direction, hold.point).dot(multiplier);
+        wheel_holds_n[hold.wheel] = hold.grip_n * share(hold.roll_dir);
+        let force = &mut forces[hold.roller_force].0;
+        *force = hold.roller_dir
+            * static_friction_n(
+                force.dot(hold.roller_dir),
+                hold.roller_grip_n * share(hold.roller_dir),
+                hold.roller_grip_n,
+            );
+    }
+}
+
+/// One supporting contact of a chassis that is holding its position.
+pub(super) struct HoldContact {
+    /// Index into the wheels.
+    wheel: usize,
+    /// Index of the roller force; the suspension force follows it.
+    roller_force: usize,
+    point: Vector,
+    normal: Vector,
+    roll_dir: Vector,
+    roller_dir: Vector,
+    /// Friction limits along the rolling and roller directions, in newtons.
+    grip_n: f64,
+    roller_grip_n: f64,
 }

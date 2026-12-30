@@ -227,9 +227,6 @@ Cyclone DDS on loopback. Set `ROS_DOMAIN_ID` when a real robot is near.
 - **Silence:** the host brakes 250 ms after the stamp of the last `/cmd_vel`. The
   control bridge does not take the control back afterwards: it logs an error, and the
   Sentry stands until the next launch.
-- **Standing on a slope:** the simulated tyres have no static friction. On the arena
-  floor, which leans 2.2 degrees, a Sentry with a zero command slides 15 mm/s. Nav
-  holds its place for some seconds after it arrived, and then lets it slide.
 
 `config/nav2027-sensors.json` has nav's mounting of the MID360, for the turret
 0.349 m above the ground of the default omni Sentry, and 40 Hz packets. Change its
