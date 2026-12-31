@@ -272,7 +272,13 @@ impl Robot {
         } else {
             Stats {
                 max_hp: if self.role == GroundRole::Heavy {
-                    if c.heavy_installed { 600 } else { 400 }
+                    // Table 5-17; the level stands for the completed assemblies.
+                    match c.level {
+                        _ if c.heavy_installed => 600,
+                        0..=4 => 400,
+                        5..=6 => 450,
+                        _ => 500,
+                    }
                 } else {
                     200
                 },
@@ -305,6 +311,15 @@ impl Robot {
             stats.chassis_power_w = (stats.chassis_power_w * 2).min(200);
         }
         stats
+    }
+    /// Raise a Heavy to its assembly level; a living one gains the added maximum HP.
+    pub(super) fn set_heavy_level(&mut self, level: u8, now_ns: u64) {
+        self.combat.level = level;
+        let max_hp = self.stats(now_ns).max_hp;
+        if self.hp > 0 {
+            self.hp += max_hp.saturating_sub(self.max_hp);
+        }
+        self.max_hp = max_hp;
     }
     /// Whether this live, connected robot is currently out of combat.
     pub fn out_of_combat(&self, now_ns: u64) -> bool {

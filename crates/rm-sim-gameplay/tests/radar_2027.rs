@@ -75,6 +75,8 @@ fn union_timer_interference_double_and_partition_restore() {
     assert_eq!(g.field_effects(2).vulnerability_pct, 40);
     assert!(g.radar_double(Team::Red).is_err());
     g.radar.interference[0] = 1;
+    assert_eq!(g.field_effects(2).vulnerability_pct, 40);
+    g.radar.interference[1] = 2;
     assert_eq!(g.field_effects(2).vulnerability_pct, 0);
     let mut split = g.clone();
     g.advance_ns(1_110_000_000);

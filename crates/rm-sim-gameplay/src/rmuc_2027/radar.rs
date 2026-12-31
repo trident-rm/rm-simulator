@@ -119,7 +119,9 @@ impl Radar {
     /// Effective source vulnerability, respecting the information-wave handicap.
     pub fn vulnerability_pct(&self, observer: Team, id: u32, now_ns: u64) -> u32 {
         let i = observer.index();
-        if self.interference[i] > self.interference[1 - i] {
+        // §5.7.4: decoding a key raises the interference its own side faces from then on. The side that
+        // decoded more is protected from the other Radar's marks.
+        if self.interference[1 - i] > self.interference[i] {
             return 0;
         }
         let progress = self.marks[i].get(&id).map_or(0, |m| m.progress_tenths);

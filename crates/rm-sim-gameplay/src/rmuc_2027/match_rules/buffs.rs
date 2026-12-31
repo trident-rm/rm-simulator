@@ -205,6 +205,13 @@ impl Match {
         effects.defense_pct = effects
             .defense_pct
             .max(self.assembly[r.team.index()].defense_pct());
+        // §5.7.1: an unconverted Heavy defends half in the first three minutes.
+        if r.role == GroundRole::Heavy
+            && !r.combat.heavy_installed
+            && self.elapsed_ns() < THREE_MIN_NS
+        {
+            effects.defense_pct = effects.defense_pct.max(50);
+        }
         // Weakness prevents RFID-point benefits (§5.3.2), not non-field Rune
         // benefits, which survive death and apply while their source exists (Table 5-27).
         if !r.online || r.combat.weakened {

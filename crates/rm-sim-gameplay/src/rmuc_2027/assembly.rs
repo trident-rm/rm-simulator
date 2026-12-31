@@ -64,6 +64,15 @@ impl Assembly {
             _ => 10,
         }
     }
+    /// Heavy's level after completed assembly, UC Table 5-13.
+    pub fn heavy_level(&self) -> u8 {
+        match self.highest() {
+            0 => 1,
+            1 => 5,
+            2 => 7,
+            _ => 10,
+        }
+    }
     /// Permanent strongest defense percentage, UC Table 5-13.
     pub fn defense_pct(&self) -> u32 {
         match self.highest() {
@@ -167,6 +176,12 @@ impl Match {
         });
         own.outcome = Outcome::Completed;
         self.level_caps[team.index()] = own.level_cap();
+        let (level, now) = (own.heavy_level(), self.elapsed_ns());
+        for r in &mut self.robots {
+            if r.team == team && r.role == super::match_rules::GroundRole::Heavy {
+                r.set_heavy_level(level, now);
+            }
+        }
         Ok(())
     }
     /// Cancel an active attempt without consuming progression or awarding income.

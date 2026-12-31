@@ -32,6 +32,8 @@ pub mod match_rules;
 pub mod radar;
 /// Native 2027 Rune activation, motion, rings and non-field benefits.
 pub mod rune;
+/// Dart hits and drone impacts on structures (§5.1.1, §5.7.3).
+pub mod strike;
 /// Native physical terrain-card sequences and timed benefits (§5.6.4.5).
 pub mod terrain;
 

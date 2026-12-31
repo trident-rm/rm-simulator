@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+- Correct RMUC 2027 rules found by comparing the engine with the V1.1.0 manual.
+  Assembly now raises Heavy to levels 5, 7 and 10 with 450 and 500 maximum HP.
+  An unconverted Heavy has 50% defense for the first three minutes. HP lost to
+  penalties counts as the opponent's attack damage. The team that decoded more
+  Radar keys is now the one protected from marks; it was the other way round.
+
+- Add dart hits and drone impacts to the gameplay engine
+  (`rmuc_2027::strike`). The live host has no launching station or drone yet and
+  does not call them.
+
 - Resize the adaptive armor area in real time from both teams' launches and
   hits, as official Q&A #50 answers. Only the center stays fixed after a choice.
 

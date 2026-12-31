@@ -374,13 +374,20 @@ impl Match {
         let victim = self.robots.iter().find(|r| r.id == id).map(|r| r.team);
         let applied = self.apply_robot_damage(id, amount, penalty);
         if penalty && let Some(team) = victim {
+            // Table 2-1: HP lost to a penalty counts as the opponent's attack damage.
+            self.attack_damage[team.other().index()] += u64::from(applied);
             self.reward_attack(crate::Target::Robot(id), None, team, applied, None);
         }
         applied
     }
 
     // HP bookkeeping without reward routing, also used for administrative overrides.
-    fn apply_robot_damage(&mut self, id: u32, amount: u32, penalty: bool) -> u32 {
+    pub(in crate::rmuc_2027) fn apply_robot_damage(
+        &mut self,
+        id: u32,
+        amount: u32,
+        penalty: bool,
+    ) -> u32 {
         let now = self.elapsed_ns();
         self.resolve();
         let effects = self.field_effects(id);

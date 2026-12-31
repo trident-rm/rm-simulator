@@ -187,7 +187,10 @@ RFID, attachment, paired-step, recovery or invincibility requirement in this mod
 Successful attempts grant Table 5-13 recurring income, Infantry caps and strongest
 25%/50% permanent robot/Base/owned-Outpost defense. Income settles on round-aligned
 ten-second boundaries, with no terminal 7:00 payment. Completion submitted at a
-settlement timestamp affects future payments. Full Heavy upgrades and physical launcher installation remain deferred; the
+settlement timestamp affects future payments. Completing difficulties 1, 2 and 3
+raises Heavy to levels 5, 7 and 10, with 450 and then 500 maximum HP (Table 5-17).
+A living Heavy gains the added HP. Before its conversion Heavy also has 50% defense
+for the first three minutes (UC §5.7.1). Physical launcher installation remains deferred; the
 [temporary Hero conversion](#temporary-hero-conversion-for-heavy) supports unlocked combat. Assembly can be exercised
 without any deployed robots; buttons remain referee-only rather than granting
 pilots a way to certify real physical completion. The separate source-bound
@@ -333,9 +336,10 @@ are 100/50. Enemy vulnerability is 15% at 100 and 20% at 120, combined with
 other same-kind vulnerability by taking the strongest source. Each union minute
 with at least one living opposing robot vulnerable earns one double opportunity;
 up to two 30-second activations may be spent per round. Simultaneous vulnerable
-robots never multiply elapsed time. Interference difficulty suppresses the
-handicapped observer's vulnerability and opportunity accrual while preserving
-marking progress and localization. Revival preserves progress and resets history;
+robots never multiply elapsed time. Decoding the opponent's key raises the
+interference that the decoding Radar faces. The side facing the higher level is
+protected: the other Radar's marks cause no vulnerability and earn no opportunity
+time, but keep their progress and localization. Revival preserves progress and resets history;
 reports and missing-data sampling continue while defeated.
 
 The world evaluates report error against authoritative positions, quantized to

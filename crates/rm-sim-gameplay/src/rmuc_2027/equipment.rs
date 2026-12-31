@@ -150,6 +150,11 @@ impl<'a> Bases<'a> {
         if self.control.base_protected(team) {
             return 0;
         }
+        self.pierce(team, damage_hp)
+    }
+
+    /// Apply damage that no defense reduces, such as a dart's (§5.6.4.1). Returns actual HP lost.
+    pub fn pierce(&mut self, team: Team, damage_hp: u32) -> u32 {
         let i = team.index();
         let applied = self.hp[i].min(damage_hp);
         self.hp[i] -= applied;

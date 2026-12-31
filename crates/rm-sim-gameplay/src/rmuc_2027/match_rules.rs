@@ -234,6 +234,11 @@ impl Match {
             fortress_last_ns: [None; 2],
             terrain: super::terrain::Terrain::default(),
         });
+        if role == GroundRole::Heavy {
+            let (level, now) = (self.assembly[team.index()].heavy_level(), self.elapsed_ns());
+            let robot = self.robots.last_mut().expect("just added");
+            robot.set_heavy_level(level, now);
+        }
         self.robots.sort_by_key(|r| r.id);
         for marks in &mut self.radar.marks {
             marks.insert(
@@ -266,7 +271,7 @@ impl Match {
                         - i128::from(self.heavy_control_deficit[i]) * 100)
                         * 1_000_000_000)
     }
-    fn observe_heavy_deficits(&mut self) {
+    pub(super) fn observe_heavy_deficits(&mut self) {
         let points = self.control.snapshot().points;
         for team in Team::BOTH {
             let (i, j) = (team.index(), team.other().index());
@@ -636,14 +641,14 @@ impl Match {
             self.resolve();
         }
     }
-    fn outposts(&mut self) -> super::equipment::Outposts<'_> {
+    pub(super) fn outposts(&mut self) -> super::equipment::Outposts<'_> {
         super::equipment::Outposts::new(
             &mut self.control,
             &mut self.outpost_hp,
             &mut self.rotor_stopped_ns,
         )
     }
-    fn bases(&mut self) -> super::equipment::Bases<'_> {
+    pub(super) fn bases(&mut self) -> super::equipment::Bases<'_> {
         super::equipment::Bases::new(&self.control, &mut self.base_hp, &mut self.base_lowest_hp)
     }
     fn apply_events(&mut self, events: Vec<Event>) {
@@ -735,38 +740,17 @@ impl Match {
             10
         } * region.half_units();
         let attack = shooter.and_then(|id| self.robots.iter().find(|r| r.id == id).map(|r| r.team));
-        let attack_pct = attack
-            .and_then(|t| self.runes[t.index()].buff.as_ref())
-            .map_or(100, |b| b.attack_pct);
-        let structure_damage = |team: Team| {
-            let defense = self.runes[team.index()]
-                .buff
-                .as_ref()
-                .map_or(0, |b| b.defense_pct)
-                .max(self.assembly[team.index()].defense_pct());
-            (raw * attack_pct * (100 - defense) + 5000) / 10000
-        };
         let (team, applied) = match target {
-            crate::Target::Base(team) => {
-                if self.control.base_protected(team) {
-                    return 0;
-                }
-                let damage = structure_damage(team);
-                (team, self.bases().damage(team, damage))
-            }
-            crate::Target::Outpost(side) => {
-                let team = self.control.snapshot().outposts[side.index()].owner;
-                let damage = structure_damage(team);
-                (team, self.outposts().damage(side, damage))
-            }
             crate::Target::Robot(id) => {
                 let Some(r) = self.robots.iter().find(|r| r.id == id) else {
                     return 0;
                 };
                 let team = r.team;
+                let attack_pct = self.attack_pct(attack);
                 let d = self.damage_robot(id, (raw * attack_pct + 50) / 100, false);
                 (team, d)
             }
+            structure => self.damage_structure(attack, structure, raw),
         };
         if let Some(attacker) = attack
             && attacker != team
@@ -777,6 +761,54 @@ impl Match {
         self.reward_attack(target, shooter, team, applied, Some(caliber));
         // A lethal contact revokes activation in this same event, even when
         // a caller publishes or pauses before the next simulation advance.
+        self.resolve();
+        if self.base_hp.contains(&0) {
+            self.finish();
+        }
+        applied
+    }
+    fn attack_pct(&self, attacker: Option<Team>) -> u32 {
+        attacker
+            .and_then(|t| self.runes[t.index()].buff.as_ref())
+            .map_or(100, |b| b.attack_pct)
+    }
+    /// The structure's current owner and the HP it loses after attack and defense.
+    fn damage_structure(
+        &mut self,
+        attacker: Option<Team>,
+        target: crate::Target,
+        raw: u32,
+    ) -> (Team, u32) {
+        let owner = match target {
+            crate::Target::Base(team) => team,
+            crate::Target::Outpost(side) => self.control.snapshot().outposts[side.index()].owner,
+            crate::Target::Robot(_) => unreachable!("robots are not structures"),
+        };
+        let defense = self.runes[owner.index()]
+            .buff
+            .as_ref()
+            .map_or(0, |b| b.defense_pct)
+            .max(self.assembly[owner.index()].defense_pct());
+        let damage = (raw * self.attack_pct(attacker) * (100 - defense) + 5000) / 10000;
+        let applied = match target {
+            crate::Target::Outpost(side) => self.outposts().damage(side, damage),
+            _ => self.bases().damage(owner, damage),
+        };
+        (owner, applied)
+    }
+    /// Settle damage by something other than a ground robot's projectile.
+    pub(super) fn strike_structure(
+        &mut self,
+        attacker: Team,
+        target: crate::Target,
+        raw: u32,
+    ) -> u32 {
+        let (owner, applied) = self.damage_structure(Some(attacker), target, raw);
+        if owner != attacker {
+            self.attack_damage[attacker.index()] += u64::from(applied);
+        }
+        self.observe_heavy_deficits();
+        self.reward_attack(target, None, owner, applied, None);
         self.resolve();
         if self.base_hp.contains(&0) {
             self.finish();

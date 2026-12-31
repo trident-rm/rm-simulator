@@ -107,7 +107,7 @@ is absent) and **no runtime effect**.
 | A Heavy defeated while assembling fails the attempt at once | UC §5.4.3 | Already satisfied | World assembly cancels the attempt |
 | Control cannot fall below 0; catch-up gold is paid the first time a gap reaches 200/400; weakness blocks every zone effect | UL §§3.3.2–3.3.4 | Already satisfied | `rmul_2027` |
 | Defeated Heavy keeps chassis power for 15 s; Core recovery after defeat | UC §5.4.3 | Not modelled | — |
-| Dart hits on an Outpost no longer remove benefits; dart wording changes | UC §5.7.3 | Not modelled | No dart mechanics |
+| Dart hits on an Outpost no longer remove benefits; dart wording changes | UC §5.7.3 | Implemented in the engine | `strike::dart_outpost`; the live host has no launching station |
 | Aerial-impact thresholds published | UC Table 5-1 | Not modelled | Values recorded [below](#aerial-system) |
 | Radar information-wave parameters published | UC Appendix 1 | Not modelled | Decoded information is injected, not demodulated |
 | Region information reaches the attacker over the Radar link | UC §5.2 | Not modelled | — |
@@ -561,8 +561,8 @@ recovery delay, contact loss, attached-Heavy death or zone invincibility is
 modeled. Income is paid on round-aligned ten-second boundaries before 7:00;
 a completion submitted on a boundary affects later payments. UC unlocks,
 prerequisites, shared-core priority, one-time level 4, income, Infantry caps and
-strongest permanent defense are implemented. Full Heavy level/HP and launcher
-installation are deferred. See [gameplay](gameplay.md#rmuc-2027-virtual-assembly).
+strongest permanent defense are implemented, as are Heavy's assembly levels and
+maximum HP. Launcher installation is deferred. See [gameplay](gameplay.md#rmuc-2027-virtual-assembly).
 
 ### Launcher installation and Heavy properties
 
@@ -865,6 +865,8 @@ above 35 N that contain at least a 5 mm diameter circle. QA22 pp.3–5 illustrat
 the same model. A single projectile-speed or peak-force check cannot stand in for
 this unimplemented model.
 No 2026 aerial support timer, tether or 17 mm launcher can be assumed.
+`Match::drone_impact` settles an impact that the caller has already accepted:
+200 HP before attack and defense (Table 5-2).
 
 ### Darts
 
@@ -891,6 +893,12 @@ obscurations add. Four fixed/random-fixed base hits or any moving-mode base hit
 open base armor. A hit disables the corresponding base/outpost zone for 30 s,
 refreshed on another hit.
 
+`strike::DartTarget`, `Match::dart_outpost` and `Match::dart_base` settle hits
+that the caller accepts. They cover damage, experience, lost benefits and the
+base armor that a moving target opens. The caller must count fixed-target hits
+for the armor and suspend the hit zone. Gates, flight and obscured screens are
+not modelled.
+
 The manual allows a map-based fallback control interface during obscuration
 with commands at least 3 s apart, and says custom terminals still receive video
 data. Model visibility restrictions separately from network delivery.
@@ -914,9 +922,9 @@ Activation doubles Radar vulnerability for 30 s, at most twice per round.
 
 The new information-wave mechanism exposes opponent state through an official
 radio source with three interference difficulty levels. Decoding the opponent's
-six-character alphanumeric key raises that interference difficulty; while the
-opponent's difficulty is higher than one's own, their accurate marks cannot
-cause vulnerability or build double-vulnerability progress. UC Appendix 1
+six-character alphanumeric key raises the interference that the decoding Radar
+faces. While a team faces the higher level, the opponent's accurate marks cannot
+cause vulnerability on it or build double-vulnerability progress. UC Appendix 1
 (p.139) publishes the signal: 2-GFSK at 433.200 MHz, with interference levels 1–3
 at 432.700, 432.900 and 433.100 MHz. The simulator does not model the waveform.
 The 2027 communication protocol V1.0.0 defines the packets; see
